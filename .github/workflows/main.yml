@@ -7,7 +7,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Unzip project
-        run: unzip -q GLOBAL_SOUQ_android_for_github.zip -d proj
+        run: unzip -qo "$(ls souq_build_*.zip | sort | tail -n 1)" -d proj
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
