@@ -1,13 +1,13 @@
 name: Build APK
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Unzip project
+        run: unzip -q GLOBAL_SOUQ_android_for_github.zip -d proj
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -16,8 +16,9 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
+        working-directory: proj
         run: gradle --no-daemon :app:assembleDebug -PGSQ_API_BASE_URL="https://api.example.com"
       - uses: actions/upload-artifact@v4
         with:
           name: GLOBAL_SOUQ_debug_apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: proj/app/build/outputs/apk/debug/*.apk
