@@ -228,6 +228,16 @@ Only deprecation warnings remain (e.g. `Icons.Filled.ReceiptLong` → AutoMirror
   the app stays installable on devices without them.
 * New dependency: `androidx.security:security-crypto:1.1.0-alpha06`.
 
+## Build 31 — APK naming fix (versionCode 196)
+
+* **The APK file now carries its version in its name**: the build produces
+  `GLOBAL_SOUQ_v19.6_b196.apk` instead of a generic `app-debug.apk`, so an old download
+  can never be mistaken for a new build when installing.
+* **The Actions artifact name is unique per run** (`GLOBAL_SOUQ_apk_r<run number>`), so
+  the newest artifact is always identifiable in the Actions tab.
+* Bumped to versionCode 196 / versionName "19.6": after installing, Android's app info
+  should show 19.6 — that is the quick check that the new build actually landed.
+
 ## Build 30 — Home + Profile redesign (versionCode 195)
 
 * **Profile is now true Instagram style** (in the app's own emerald + gold identity):

@@ -14,9 +14,15 @@ android {
         applicationId = "com.globalsouq.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 195
-        versionName = "19.5"
+        versionCode = 196
+        versionName = "19.6"
         buildConfigField("String", "API_BASE_URL", "\"$configuredApiBaseUrl\"")
+    }
+    applicationVariants.all {
+        outputs.all {
+            val outputImpl = this as com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            outputImpl.outputFileName = "GLOBAL_SOUQ_v${versionName}_b${versionCode}.apk"
+        }
     }
     signingConfigs {
         getByName("debug") {
