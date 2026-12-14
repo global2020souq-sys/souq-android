@@ -25,12 +25,26 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.animation.animateContentSize
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.pager.VerticalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -48,6 +62,8 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import okhttp3.WebSocket
@@ -63,6 +79,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.LayoutDirection
@@ -185,42 +203,67 @@ private fun GlobalSouqApp() {
     val appPrefs = remember { appContext.getSharedPreferences("gsq_settings", android.content.Context.MODE_PRIVATE) }
     var language by remember { mutableStateOf(appPrefs.getString("language", "ar") ?: "ar") }
     var darkMode by remember { mutableStateOf(appPrefs.getBoolean("dark_mode", false)) }
-    var screen by remember { mutableStateOf(Screen.WELCOME) }
+    // Navigation state survives configuration changes (rotation) and process recreation.
+    // A saved encrypted session puts the person straight into the app instead of the welcome screen.
+    var screen by rememberSaveable { mutableStateOf(if (ApiClient.hasSession(appContext)) Screen.HOME else Screen.WELCOME) }
+    val backStack = rememberSaveable(
+        saver = Saver<androidx.compose.runtime.snapshots.SnapshotStateList<Screen>, ArrayList<Screen>>(
+            save = { ArrayList(it) },
+            restore = { saved -> mutableStateListOf<Screen>().apply { addAll(saved) } }
+        )
+    ) { mutableStateListOf<Screen>() }
+    val logoutScope = rememberCoroutineScope()
+    fun navigateTo(target: Screen) {
+        if (target == screen) return
+        when {
+            target == Screen.WELCOME || target == Screen.LOGIN || target == Screen.REGISTER || target == Screen.HOME -> backStack.clear()
+            target == Screen.STORES || target == Screen.REELS || target == Screen.CHATS || target == Screen.PROFILE -> { backStack.clear(); backStack.add(Screen.HOME) }
+            else -> backStack.add(screen)
+        }
+        screen = target
+    }
+    fun navigateBack() { screen = if (backStack.isNotEmpty()) backStack.removeAt(backStack.lastIndex) else Screen.HOME }
+    var loggingOut by remember { mutableStateOf(false) }
+    fun performLogout() {
+        if (loggingOut) return
+        loggingOut = true
+        logoutScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(5000L) { withContext(Dispatchers.IO) { runCatching { ApiClient.logout(appContext) } } }
+            ApiClient.clearLocalSession(appContext)
+            appContext.getSharedPreferences("gsq_auth_ui", android.content.Context.MODE_PRIVATE).edit().putBoolean("just_verified", false).apply()
+            backStack.clear()
+            screen = Screen.LOGIN
+            loggingOut = false
+            android.widget.Toast.makeText(appContext, uiText(language, "تم تسجيل الخروج", "Signed out", "چوویتە دەرەوە"), android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     val rtl = language != "en"
     val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val souqColors = lightColorScheme(
-        primary = Color(0xFF123B3A),       // Dark petrol
-        onPrimary = Color(0xFFF4F1EA),
-        secondary = Color(0xFFB98255),     // Copper
-        onSecondary = Color(0xFF171A19),
-        tertiary = Color(0xFFB98255),
-        background = Color(0xFFF4F1EA),    // Ivory
-        surface = Color(0xFFFFFEFC),
-        surfaceVariant = Color(0xFFE8E4DA),
-        onSurface = Color(0xFF171A19),     // Charcoal
-        onSurfaceVariant = Color(0xFF626963),
-        primaryContainer = Color(0xFFDCE7E2),
-        onPrimaryContainer = Color(0xFF123B3A),
-        secondaryContainer = Color(0xFFF0E2D5),
-        onSecondaryContainer = Color(0xFF573B29),
-        outline = Color(0xFFB8B7AE)
+        primary = Color(0xFF0E3B33), onPrimary = Color(0xFFFFFDF7),
+        primaryContainer = Color(0xFFDCEFE7), onPrimaryContainer = Color(0xFF06231D),
+        secondary = Color(0xFFC08A1E), onSecondary = Color(0xFF241A02),
+        secondaryContainer = Color(0xFFF7E9C6), onSecondaryContainer = Color(0xFF5F430A),
+        tertiary = Color(0xFF1F6F5E), onTertiary = Color(0xFFFFFDF7),
+        tertiaryContainer = Color(0xFFD5EDE4), onTertiaryContainer = Color(0xFF06231D),
+        background = Color(0xFFF6F4EA), onBackground = Color(0xFF0B1F1A),
+        surface = Color(0xFFFFFDF6), onSurface = Color(0xFF0B1F1A),
+        surfaceVariant = Color(0xFFE7EDE4), onSurfaceVariant = Color(0xFF5C6B60),
+        surfaceContainerLowest = Color(0xFFFFFDF6), surfaceContainerLow = Color(0xFFFAF8EF),
+        surfaceContainer = Color(0xFFF6F4EA), surfaceContainerHigh = Color(0xFFE7EDE4), surfaceContainerHighest = Color(0xFFFFFDF6),
+        outline = Color(0xFFA8B5A8), outlineVariant = Color(0xFFDCE4DA)
     )
     val souqDarkColors = darkColorScheme(
-        primary = Color(0xFF9BC8BE),
-        onPrimary = Color(0xFF082522),
-        secondary = Color(0xFFE0B58F),
-        onSecondary = Color(0xFF2C1B0E),
-        tertiary = Color(0xFFE0B58F),
-        background = Color(0xFF101817),
-        surface = Color(0xFF182321),
-        surfaceVariant = Color(0xFF263431),
-        onSurface = Color(0xFFE8EFEC),
-        onSurfaceVariant = Color(0xFFB2C0BA),
-        primaryContainer = Color(0xFF24433D),
-        onPrimaryContainer = Color(0xFFD8EEE7),
-        secondaryContainer = Color(0xFF4A382A),
-        onSecondaryContainer = Color(0xFFFFE7D2),
-        outline = Color(0xFF65756F)
+        primary = Color(0xFFE9C46A), onPrimary = Color(0xFF241A02),
+        primaryContainer = Color(0xFF3D2F0A), onPrimaryContainer = Color(0xFFF7E9C6),
+        secondary = Color(0xFF7FD8BC), onSecondary = Color(0xFF04211A),
+        secondaryContainer = Color(0xFF14453A), onSecondaryContainer = Color(0xFFD7F3E9),
+        tertiary = Color(0xFFD6C7A8), onTertiary = Color(0xFF0B1F1A),
+        tertiaryContainer = Color(0xFF1D4A40), onTertiaryContainer = Color(0xFFF5F1E6),
+        background = Color(0xFF0A1411), onBackground = Color(0xFFF5F1E6),
+        surface = Color(0xFF10201B), onSurface = Color(0xFFF5F1E6),
+        surfaceVariant = Color(0xFF1B332C), onSurfaceVariant = Color(0xFFA9BCB0),
+        outline = Color(0xFF6E837A), outlineVariant = Color(0xFF24382F)
     )
     MaterialTheme(
         colorScheme = if (darkMode) souqDarkColors else souqColors,
@@ -229,10 +272,11 @@ private fun GlobalSouqApp() {
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                BackHandler(enabled = screen == Screen.FORGOT_PASSWORD || screen == Screen.APPEAL) { screen = Screen.LOGIN }
                 if (screen == Screen.WELCOME) {
-                    WelcomeScreen(language, onNavigate = { screen = it }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() })
+                    WelcomeScreen(language, onNavigate = { navigateTo(it) }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() })
                 } else if (screen == Screen.LOGIN || screen == Screen.REGISTER) {
-                    AuthScreen(screen, language, onNavigate = { screen = it }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() })
+                    AuthScreen(screen, language, onNavigate = { navigateTo(it) }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() })
                 } else if (screen == Screen.FORGOT_PASSWORD) {
                     ForgotPasswordScreen(language, onBack = { screen = Screen.LOGIN })
                 } else if (screen == Screen.PASSWORD_CHANGE) {
@@ -240,7 +284,13 @@ private fun GlobalSouqApp() {
                 } else if (screen == Screen.APPEAL) {
                     AccountAppealScreen(onBack = { screen = Screen.LOGIN })
                 } else {
-                    MarketShell(screen, language, onNavigate = { screen = it }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() }, darkMode = darkMode, onDarkModeChange = { darkMode = it; appPrefs.edit().putBoolean("dark_mode", it).apply() })
+                    MarketShell(screen, language, onNavigate = { navigateTo(it) }, onBack = { navigateBack() }, onLogout = { performLogout() }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() }, darkMode = darkMode, onDarkModeChange = { darkMode = it; appPrefs.edit().putBoolean("dark_mode", it).apply() })
+                }
+                if (loggingOut) Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable(onClick = {}), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator(color = Color.White)
+                        Text(uiText(language, "جارٍ تسجيل الخروج…", "Signing out…", "دەچیتە دەرەوە…"), color = Color.White, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -254,20 +304,150 @@ private fun PasswordChangeScreen(language: String, onComplete: () -> Unit) {
     var current by remember { mutableStateOf("") }
     var next by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
-    var message by remember { mutableStateOf("يجب تغيير كلمة المرور قبل استخدام التطبيق.") }
+    var message by remember { mutableStateOf("") }
+    var success by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("تحديث كلمة المرور", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text("لأمان حسابك، يجب تغيير كلمة المرور كل 90 يوماً. أدخل كلمة المرور الحالية أولاً.")
-        Spacer(Modifier.height(16.dp))
-        OutlinedTextField(current, { current = it }, label = { Text("كلمة المرور الحالية") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(next, { next = it }, label = { Text("كلمة المرور الجديدة") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(confirm, { confirm = it }, label = { Text("تأكيد كلمة المرور الجديدة") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        Spacer(Modifier.height(12.dp))
-        Button(enabled = !busy && current.isNotBlank() && next.length >= 12 && next == confirm, onClick = {
-            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.changePassword(context, current, next) }; busy = false; if (r.ok) onComplete() else message = "تعذر تغيير كلمة المرور (${r.status}). تأكد من كلمة المرور الحالية." }
-        }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "جارٍ الحفظ…" else "تغيير كلمة المرور") }
-        Text(message, style = MaterialTheme.typography.bodySmall)
+    val score = passwordStrength(next)
+    val matches = confirm.isNotEmpty() && confirm == next
+    val canSubmit = !busy && current.isNotBlank() && next.length >= 12 && matches
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp))) {
+            SouqGradientHero(
+                title = uiText(language, "تحديث كلمة المرور", "Update your password", "نوێکردنەوەی وشەی نهێنی"),
+                subtitle = uiText(
+                    language,
+                    "لأمان حسابك، يُنصح بتغيير كلمة المرور كل 90 يوماً.",
+                    "For your security, change your password every 90 days.",
+                    "بۆ پاراستنی هەژمارەکەت، وشەی نهێنی هەر ٩٠ ڕۆژ بگۆڕە."
+                ),
+                eyebrow = uiText(language, "الأمان", "SECURITY", "ئاسایش"),
+                showLogo = false
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.12f)).padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Default.Lock, null, tint = SouqPalette.Copper, modifier = Modifier.size(18.dp))
+                    Text(
+                        uiText(
+                            language,
+                            "أدخل كلمة المرور الحالية أولاً ثم اختر كلمة مرور جديدة قوية.",
+                            "Enter your current password first, then choose a strong new one.",
+                            "سەرەتا وشەی نهێنی ئێستا بنووسە، پاشان یەکێکی بەهێز هەڵبژێرە."
+                        ),
+                        color = Color.White.copy(alpha = 0.85f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                SouqTextField(
+                    value = current,
+                    onValueChange = { current = it; message = "" },
+                    label = uiText(language, "كلمة المرور الحالية", "Current password", "وشەی نهێنی ئێستا"),
+                    leadingIcon = Icons.Default.Lock,
+                    isPassword = true,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                )
+                SouqTextField(
+                    value = next,
+                    onValueChange = { next = it; message = "" },
+                    label = uiText(language, "كلمة المرور الجديدة", "New password", "وشەی نهێنی نوێ"),
+                    leadingIcon = Icons.Default.Key,
+                    isPassword = true,
+                    state = if (next.isEmpty()) null else score >= 3,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                )
+                SouqPasswordMeter(
+                    score = score,
+                    caption = when {
+                        next.isEmpty() -> uiText(language, "استخدم 12 حرفاً على الأقل مع أرقام ورموز.", "Use at least 12 characters with numbers and symbols.", "لانیکەم ١٢ پیت لەگەڵ ژمارە و هێما بەکاربهێنە.")
+                        score <= 1 -> uiText(language, "ضعيفة جداً", "Very weak", "زۆر لاواز")
+                        score == 2 -> uiText(language, "ضعيفة", "Weak", "لاواز")
+                        score == 3 -> uiText(language, "جيدة", "Good", "باش")
+                        else -> uiText(language, "قوية", "Strong", "بەهێز")
+                    }
+                )
+                SouqTextField(
+                    value = confirm,
+                    onValueChange = { confirm = it; message = "" },
+                    label = uiText(language, "تأكيد كلمة المرور الجديدة", "Confirm new password", "دووپاتکردنەوەی وشەی نهێنی نوێ"),
+                    leadingIcon = Icons.Default.LockReset,
+                    isPassword = true,
+                    state = if (confirm.isEmpty()) null else matches,
+                    supportingText = if (confirm.isNotEmpty() && !matches) uiText(language, "كلمتا المرور غير متطابقتين", "Passwords do not match", "وشەکان وەک یەک نین") else null,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                    onDone = {
+                        if (canSubmit) scope.launch {
+                            busy = true
+                            val r = withContext(Dispatchers.IO) { ApiClient.changePassword(context, current, next) }
+                            busy = false
+                            if (r.ok) {
+                                success = true
+                                message = uiText(language, "تم تغيير كلمة المرور بنجاح.", "Password changed successfully.", "وشەی نهێنی بە سەرکەوتوویی گۆڕدرا.")
+                                onComplete()
+                            } else {
+                                success = false
+                                message = uiText(
+                                    language,
+                                    "تعذر تغيير كلمة المرور (${r.status}). تأكد من كلمة المرور الحالية.",
+                                    "Could not change the password (${r.status}). Check your current password.",
+                                    "نەتوانرا وشەی نهێنی بگۆڕدرێت (${r.status}). وشەی نهێنی ئێستا بپشکنە."
+                                )
+                            }
+                        }
+                    }
+                )
+                SouqPrimaryButton(
+                    label = uiText(language, "تغيير كلمة المرور", "Change password", "گۆڕینی وشەی نهێنی"),
+                    onClick = {
+                        scope.launch {
+                            busy = true
+                            val r = withContext(Dispatchers.IO) { ApiClient.changePassword(context, current, next) }
+                            busy = false
+                            if (r.ok) {
+                                success = true
+                                message = uiText(language, "تم تغيير كلمة المرور بنجاح.", "Password changed successfully.", "وشەی نهێنی بە سەرکەوتوویی گۆڕدرا.")
+                                onComplete()
+                            } else {
+                                success = false
+                                message = uiText(
+                                    language,
+                                    "تعذر تغيير كلمة المرور (${r.status}). تأكد من كلمة المرور الحالية.",
+                                    "Could not change the password (${r.status}). Check your current password.",
+                                    "نەتوانرا وشەی نهێنی بگۆڕدرێت (${r.status}). وشەی نهێنی ئێستا بپشکنە."
+                                )
+                            }
+                        }
+                    },
+                    enabled = canSubmit,
+                    loading = busy,
+                    icon = Icons.Default.LockReset
+                )
+                SouqStatusStrip(message = message, success = success, modifier = Modifier.animateContentSize())
+            }
+        }
+        SouqTrustRow(
+            items = listOf(
+                uiText(language, "تشفير كامل", "End-to-end encrypted", "شفری تەواو"),
+                uiText(language, "لا نشارك بياناتك", "We never share your data", "داتاکانت هاوبەش ناکەین"),
+                uiText(language, "دعم 24/7", "24/7 support", "پشتگیری ٢٤/٧")
+            )
+        )
     }
 }
 
@@ -325,8 +505,29 @@ private fun AccountAppealScreen(onBack: () -> Unit) {
     }
 }
 
+/** Cleans a server string: "null", blank or whitespace becomes an empty string. */
+internal fun souqCleanText(raw: String?): String =
+    raw?.takeIf { it.isNotBlank() && it != "null" }?.trim().orEmpty()
+
+/**
+ * The backend sends the birth date in more than one shape ("2000-10-10", "[2000,10,10]",
+ * "[2000,284]" = year + day of year). Normalize everything to yyyy-MM-dd, or "" if unusable.
+ */
+internal fun souqNormalizeBirthDate(raw: String?): String {
+    val value = souqCleanText(raw)
+    if (value.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) return value
+    val numbers = Regex("\\d+").findAll(value).mapNotNull { it.value.toIntOrNull() }.toList()
+    return when {
+        numbers.size >= 3 && numbers[0] in 1920..2100 && numbers[1] in 1..12 && numbers[2] in 1..31 ->
+            String.format("%04d-%02d-%02d", numbers[0], numbers[1], numbers[2])
+        numbers.size == 2 && numbers[0] in 1920..2100 && numbers[1] in 1..366 ->
+            try { java.time.Year.of(numbers[0]).atDay(numbers[1]).toString() } catch (_: Exception) { "" }
+        else -> ""
+    }
+}
+
 @Composable
-private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
+private fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (Screen) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var username by remember { mutableStateOf("") }
@@ -367,6 +568,7 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
     var accountReportReason by remember { mutableStateOf("spam") }
     var accountReportDescription by remember { mutableStateOf("") }
     var accountReportStatus by remember { mutableStateOf("") }
+    var profileTab by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var countries by remember { mutableStateOf(listOf<Pair<String,String>>()) }
     var cities by remember { mutableStateOf(listOf<Pair<String,String>>()) }
@@ -384,7 +586,7 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                         val signed = withContext(Dispatchers.IO) { ApiClient.signMedia(context, uploadedId, false) }
                         if (signed.ok) {
                             val path = JSONObject(signed.body).optString("download_url")
-                            if (path.isNotBlank()) { avatarMediaId = uploadedId; avatarPreviewUrl = if (path.startsWith("https://") || path.startsWith("http://")) path else ApiClient.baseUrl(context) + path; status = "تم رفع الصورة؛ احفظ الملف لتثبيتها." }
+                            if (path.isNotBlank()) { avatarMediaId = uploadedId; avatarPreviewUrl = ApiClient.mediaDownloadUrl(context, path); status = "تم رفع الصورة؛ احفظ الملف لتثبيتها." }
                             else status = "تم رفع الصورة لكن رابط المعاينة غير صالح. أعد المحاولة."
                         } else status = "تم رفع الصورة لكن تعذر إنشاء رابط المعاينة (${signed.status})."
                     }
@@ -398,7 +600,7 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
         val result = withContext(Dispatchers.IO) { ApiClient.profile(context) }
         if (result.ok) try {
             val p = JSONObject(result.body)
-            profileUserId=p.optString("user_id"); username=p.optString("username"); publicLookupUsername=username; displayName=p.optString("display_name"); bio=p.optString("bio"); birthDate=p.optString("birth_date")
+            profileUserId=souqCleanText(p.optString("user_id")); username=souqCleanText(p.optString("username")); publicLookupUsername=username; displayName=souqCleanText(p.optString("display_name")); bio=souqCleanText(p.optString("bio")); birthDate=souqNormalizeBirthDate(p.optString("birth_date"))
             countryId=p.optString("country_id").takeUnless { it.isBlank() || it == "null" }.orEmpty(); cityId=p.optString("city_id").takeUnless { it.isBlank() || it == "null" }.orEmpty(); avatarMediaId=p.optString("avatar_media_id").takeUnless { it.isBlank() || it == "null" }.orEmpty()
             if(avatarMediaId.isNotBlank()) { val signed=withContext(Dispatchers.IO) { ApiClient.signMedia(context,avatarMediaId,false) }; if(signed.ok) { val path=JSONObject(signed.body).optString("download_url"); if(path.isNotBlank()) avatarPreviewUrl=if(path.startsWith("https://") || path.startsWith("http://")) path else ApiClient.baseUrl(context)+path } }
             val links=p.optJSONObject("links") ?: JSONObject()
@@ -429,35 +631,57 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
         countryLabel=countries.firstOrNull { it.first==countryId }?.second.orEmpty(); cityLabel=cities.firstOrNull { it.first==cityId }?.second.orEmpty()
     }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
+        if (status.isNotBlank()) item {
+            Text(status, Modifier.fillMaxWidth().background(SouqPalette.Petrol.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = SouqPalette.PetrolSoft)
+        }
+        // Instagram-style flat header in the app's own emerald + gold identity.
         item {
-            Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(26.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
-                        Box(Modifier.size(94.dp).background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)), RoundedCornerShape(50.dp)).padding(3.dp)) {
-                            if (avatarPreviewUrl != null) AsyncImage(model=avatarPreviewUrl,contentDescription="صورة الملف الشخصي",modifier=Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface,RoundedCornerShape(50.dp)).padding(2.dp),contentScale=ContentScale.Crop)
-                            else Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(50.dp)),contentAlignment=Alignment.Center) { Icon(Icons.Default.Person, null, modifier=Modifier.size(42.dp), tint=MaterialTheme.colorScheme.primary) }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(84.dp).clickable(enabled = !loading) { avatarPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize().background(Brush.sweepGradient(listOf(SouqPalette.Copper, SouqPalette.PetrolSoft, Color(0xFFB07D1F), SouqPalette.Copper)), CircleShape))
+                        Box(Modifier.fillMaxSize().padding(3.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
+                        if (avatarPreviewUrl != null) AsyncImage(model=avatarPreviewUrl,contentDescription="صورة الملف الشخصي",modifier=Modifier.fillMaxSize().padding(5.dp).clip(CircleShape),contentScale=ContentScale.Crop)
+                        else Box(Modifier.fillMaxSize().padding(5.dp).clip(CircleShape).background(SouqPalette.Petrol.copy(alpha = 0.10f)),contentAlignment=Alignment.Center) { Icon(Icons.Default.Person, null, modifier=Modifier.size(34.dp), tint=SouqPalette.PetrolSoft) }
+                        Box(Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape), contentAlignment=Alignment.Center) { Icon(Icons.Default.AddAPhoto, null, modifier=Modifier.size(13.dp), tint=Color(0xFF071D18)) }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        ProfileHeaderStat(profilePostCount, uiText(language,"منشورات","Posts","بابەتەکان"))
+                        ProfileHeaderStat(profileFollowerCount, uiText(language,"متابعون","Followers","شوێنکەوتووان"), enabled = profileUserId.isNotBlank() && !loading) {
+                            scope.launch {
+                                loading = true
+                                val result = withContext(Dispatchers.IO) { ApiClient.userFollowList(context, profileUserId, "followers") }
+                                loading = false
+                                if (result.ok) try { ownFollowList = JSONArray(result.body); ownFollowListTitle = "المتابعون" } catch (_: Exception) { status = "استجابة قائمة المتابعين غير صالحة." } else status = "تعذر تحميل المتابعين (${result.status})."
+                            }
                         }
-                        Spacer(Modifier.width(16.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(displayName.ifBlank { username.ifBlank { "GLOBAL SOUQ" } }, style=MaterialTheme.typography.titleLarge, fontWeight=FontWeight.ExtraBold)
-                            Text("@${username.ifBlank { "username" }}", color=MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                bio.ifBlank { uiText(language,"أضف نبذة تعرّف الآخرين بك وباهتماماتك.","Add a bio so people can learn about you and your interests.","پوختەیەک زیاد بکە بۆ ناساندنی خۆت و ئارەزووەکانت.") },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3
-                            )
+                        ProfileHeaderStat(profileFollowingCount, uiText(language,"يتابع","Following","شوێنکەوتووانە"), enabled = profileUserId.isNotBlank() && !loading) {
+                            scope.launch {
+                                loading = true
+                                val result = withContext(Dispatchers.IO) { ApiClient.userFollowList(context, profileUserId, "following") }
+                                loading = false
+                                if (result.ok) try { ownFollowList = JSONArray(result.body); ownFollowListTitle = "الحسابات التي تتابعها" } catch (_: Exception) { status = "استجابة قائمة المتابَعين غير صالحة." } else status = "تعذر تحميل الحسابات التي تتابعها (${result.status})."
+                            }
                         }
                     }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.SpaceEvenly) {
-                        ProfileStat(uiText(language,"منشورات","Posts","بابەتەکان"), profilePostCount)
-                        ProfileStat("Reels", profileReelCount)
-                        ProfileStat(uiText(language,"متابعون","Followers","شوێنکەوتووان"), profileFollowerCount)
-                        ProfileStat(uiText(language,"يتابع","Following","شوێنکەوتووانە"), profileFollowingCount)
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(displayName.ifBlank { username.ifBlank { "GLOBAL SOUQ" } }, style=MaterialTheme.typography.titleMedium, fontWeight=FontWeight.Bold, color=MaterialTheme.colorScheme.onSurface, maxLines=1, overflow=TextOverflow.Ellipsis)
+                        if (isMerchant) Box(Modifier.clip(RoundedCornerShape(50)).background(SouqPalette.Copper.copy(alpha = 0.16f)).border(1.dp, SouqPalette.Copper.copy(alpha = 0.5f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text(uiText(language,"تاجر موثوق","Verified merchant","فرۆشیاری پشتڕاستکراو"), color=Color(0xFF8A6212), style=MaterialTheme.typography.labelSmall, fontWeight=FontWeight.Bold)
+                        }
                     }
-                    OutlinedButton(onClick={ avatarPicker.launch("image/*") }, enabled=!loading, modifier=Modifier.fillMaxWidth(), shape=RoundedCornerShape(14.dp)) {
-                        Icon(Icons.Default.AddAPhoto,null); Spacer(Modifier.width(8.dp)); Text(uiText(language,"تغيير صورة الملف الشخصي","Change profile photo","گۆڕینی وێنەی پرۆفایل"))
+                    Text("@${username.ifBlank { "username" }}", color=SouqPalette.Muted, style=MaterialTheme.typography.bodySmall, fontWeight=FontWeight.SemiBold)
+                    if (bio.isNotBlank()) Text(bio, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurface, maxLines=4)
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick={ avatarPicker.launch("image/*") }, enabled=!loading, modifier=Modifier.weight(1f).height(44.dp), shape=RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Default.AddAPhoto, null, modifier=Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(uiText(language,"تغيير الصورة","Change photo","گۆڕینی وێنە"), fontWeight=FontWeight.SemiBold, style=MaterialTheme.typography.labelLarge)
+                    }
+                    OutlinedButton(onClick={ val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("profile", "@${username.ifBlank { "username" }}")); status = "تم نسخ اسم المستخدم، شاركه ليتوصلك المتابعات." }, modifier=Modifier.weight(1f).height(44.dp), shape=RoundedCornerShape(12.dp)) {
+                        Icon(Icons.Default.Share, null, modifier=Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(uiText(language,"مشاركة الملف","Share profile","پرۆفایل بڵاو بکە"), fontWeight=FontWeight.SemiBold, style=MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -468,57 +692,55 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                 socialLinks.forEach { (label, url) -> AssistChip(onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { status = "تعذر فتح الرابط الاجتماعي." } }, label = { Text(label) }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) }) }
             }
         }
-        item { Text(uiText(language,"مساحتك الشخصية","Your space","شوێنی تایبەتی تۆ"), style=MaterialTheme.typography.titleLarge, fontWeight=FontWeight.Bold); Text(uiText(language,"ملف واحد يجمع منشوراتك ومقاطعك وحضورك على المنصات الاجتماعية.","One profile for your posts, videos and social presence.","یەک پرۆفایل بۆ بابەت و ڤیدیۆ و ئامادەبوونت لە تۆڕە کۆمەڵایەتییەکان."), color=MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            QuickActionCard(Modifier.weight(1f),uiText(language,"منشوراتي","My posts","بابەتەکانم"),Icons.Default.GridOn,MaterialTheme.colorScheme.primaryContainer){onNavigate(Screen.SOCIAL)}
-            QuickActionCard(Modifier.weight(1f),"Reels",Icons.Default.PlayCircle,MaterialTheme.colorScheme.tertiaryContainer){onNavigate(Screen.REELS)}
-            QuickActionCard(Modifier.weight(1f),uiText(language,"الإعدادات","Settings","ڕێکخستنەکان"),Icons.Default.Settings,MaterialTheme.colorScheme.secondaryContainer){onNavigate(Screen.SETTINGS)}
-        } }
+        // Instagram-style content tabs, in the app's own identity: Posts and Reels with live counts.
+        // Instagram-style icon tabs: grid for posts, reels icon for Reels, full-width underline.
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(modifier = Modifier.weight(1f), enabled = !loading && profileUserId.isNotBlank(), onClick = { scope.launch {
-                    loading = true
-                    val result = withContext(Dispatchers.IO) { ApiClient.userFollowList(context, profileUserId, "followers") }
-                    loading = false
-                    if (result.ok) try { ownFollowList = JSONArray(result.body); ownFollowListTitle = "المتابعون" } catch (_: Exception) { status = "استجابة قائمة المتابعين غير صالحة." } else status = "تعذر تحميل المتابعين (${result.status})."
-                } }) { Text("المتابعون · $profileFollowerCount") }
-                OutlinedButton(modifier = Modifier.weight(1f), enabled = !loading && profileUserId.isNotBlank(), onClick = { scope.launch {
-                    loading = true
-                    val result = withContext(Dispatchers.IO) { ApiClient.userFollowList(context, profileUserId, "following") }
-                    loading = false
-                    if (result.ok) try { ownFollowList = JSONArray(result.body); ownFollowListTitle = "الحسابات التي تتابعها" } catch (_: Exception) { status = "استجابة قائمة المتابَعين غير صالحة." } else status = "تعذر تحميل الحسابات التي تتابعها (${result.status})."
-                } }) { Text("يتابع · $profileFollowingCount") }
+            Column {
+                Row(Modifier.fillMaxWidth()) {
+                    listOf(Icons.Default.GridOn to 0, SouqIcons.Reels to 1).forEach { (tabIcon, tabIndex) ->
+                        Box(Modifier.weight(1f).clickable { profileTab = tabIndex }.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
+                            Icon(tabIcon, null, tint = if (profileTab == tabIndex) SouqPalette.Petrol else SouqPalette.Muted, modifier = Modifier.size(22.dp))
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().height(2.dp)) {
+                    Box(Modifier.weight(1f).background(if (profileTab == 0) SouqPalette.Petrol else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)))
+                    Box(Modifier.weight(1f).background(if (profileTab == 1) SouqPalette.Petrol else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)))
+                }
             }
         }
         ownPublicSnapshot?.let { snapshot ->
             val ownPosts = snapshot.optJSONArray("posts") ?: JSONArray()
             val ownReels = snapshot.optJSONArray("reels") ?: JSONArray()
-            if (ownPosts.length() > 0) item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { Text("منشوراتي", Modifier.weight(1f), fontWeight = FontWeight.Bold); TextButton(onClick = { onNavigate(Screen.SOCIAL) }) { Text("عرض الكل") } }
-                        (0 until minOf(3, ownPosts.length())).forEach { index ->
-                            val post = ownPosts.optJSONObject(index) ?: JSONObject()
-                            Text(post.optString("body").ifBlank { "منشور يحتوي على وسائط" }, style = MaterialTheme.typography.bodyMedium, maxLines = 4)
-                            val media = post.optJSONArray("media") ?: JSONArray()
-                            if (media.length() > 0) SocialMediaImage(media.optString(0))
-                            Text(post.optString("created_at").replace("T", " ").take(16), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (index < minOf(3, ownPosts.length()) - 1) HorizontalDivider()
+            if (profileTab == 0) {
+                if (ownPosts.length() == 0) item {
+                    ProfileGridEmpty(
+                        uiText(language,"لا منشورات بعد","No posts yet","هێشتا بابەت نییە"),
+                        uiText(language,"شارك أول منشور ليظهر هنا في شبكة ملفك الشخصي.","Share your first post and it will appear in your profile grid.","یەکەم بابەتت بڵاو بکەوە بۆ ئەوەی لێرە دەربکەوێت."),
+                        uiText(language,"إنشاء منشور","Create post","بابەتێک دروست بکە"),
+                        Icons.Default.CameraAlt
+                    ) { onNavigate(Screen.SOCIAL) }
+                } else (0 until ownPosts.length()).chunked(3).forEach { rowIndexes ->
+                    item(key = "own_posts_${rowIndexes.first()}") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowIndexes.forEach { index -> ProfilePostCell(ownPosts.optJSONObject(index) ?: JSONObject(), Modifier.weight(1f)) { onNavigate(Screen.SOCIAL) } }
+                            repeat(3 - rowIndexes.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
-            }
-            if (ownReels.length() > 0) item {
-                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) { Text("Reels الخاصة بي", Modifier.weight(1f), fontWeight = FontWeight.Bold); TextButton(onClick = { onNavigate(Screen.REELS) }) { Text("عرض الكل") } }
-                        (0 until minOf(3, ownReels.length())).forEach { index ->
-                            val reel = ownReels.optJSONObject(index) ?: JSONObject()
-                            val thumbnail = reel.optString("thumbnail_url")
-                            if (thumbnail.startsWith("https://")) AsyncImage(model = thumbnail, contentDescription = "Reel thumbnail", modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp), contentScale = ContentScale.Crop)
-                            Text(reel.optString("caption").ifBlank { "مقطع Reels" }, style = MaterialTheme.typography.bodyMedium, maxLines = 3)
-                            Text("${reel.optInt("view_count")} مشاهدة", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (index < minOf(3, ownReels.length()) - 1) HorizontalDivider()
+            } else {
+                if (ownReels.length() == 0) item {
+                    ProfileGridEmpty(
+                        uiText(language,"لا مقاطع Reels بعد","No Reels yet","هێشتا ڤیدیۆ نییە"),
+                        uiText(language,"انشر أول مقطع ليظهر هنا في شبكة Reels.","Publish your first Reel and it will appear in your Reels grid.","یەکەم ڤیدیۆت بڵاو بکەوە بۆ ئەوەی لێرە دەربکەوێت."),
+                        uiText(language,"إنشاء Reel","Create Reel","ڤیدیۆیەک دروست بکە"),
+                        SouqIcons.Reels
+                    ) { onNavigate(Screen.REELS) }
+                } else (0 until ownReels.length()).chunked(3).forEach { rowIndexes ->
+                    item(key = "own_reels_${rowIndexes.first()}") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            rowIndexes.forEach { index -> ProfileReelCell(ownReels.optJSONObject(index) ?: JSONObject(), Modifier.weight(1f)) { onNavigate(Screen.REELS) } }
+                            repeat(3 - rowIndexes.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
@@ -532,7 +754,7 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                     else (0 until list.length()).forEach { index ->
                         val person = list.optJSONObject(index) ?: JSONObject()
                         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) { Text(person.optString("display_name").ifBlank { person.optString("username") }, fontWeight = FontWeight.Medium); Text("@${person.optString("username")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Column(Modifier.weight(1f)) { Text(souqCleanText(person.optString("display_name")).ifBlank { souqCleanText(person.optString("username")) }, fontWeight = FontWeight.Medium); Text("@${souqCleanText(person.optString("username"))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                             TextButton(enabled = person.optString("username").isNotBlank() && !loading, onClick = { scope.launch {
                                 val targetUsername = person.optString("username").trim()
                                 loading = true
@@ -556,17 +778,18 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                 }
             }
         } }
+        item { SouqSectionBar(title=uiText(language,"طلبات المتابعة","Follow requests","داواکارییەکانی شوێنکەوتن"), subtitle=uiText(language,"راجع الحسابات التي تريد متابعة ملفك الخاص.","Review accounts that want to follow you.","پێداچوونەوە بۆ ئەو هەژمانەی دەتەوێت شوێنت بکەون.")) }
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f))
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("طلبات المتابعة", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("راجع الحسابات التي تريد متابعة ملفك الخاص.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(uiText(language,"طلبات في الانتظار","Pending requests","داواکاری چاوەڕوان"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         }
                         SuggestionChip(onClick = { followRequestsExpanded = !followRequestsExpanded }, label = { Text("${incomingFollowRequests.length()} طلب") })
                     }
@@ -620,32 +843,44 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                 }
             }
         }
-        item { Text(uiText(language,"تعديل الهوية","Edit your identity","دەستکاریکردنی ناسنامە"), style=MaterialTheme.typography.titleLarge, fontWeight=FontWeight.Bold) }
-        item { OutlinedTextField(username,{username=it},label={Text(uiText(language,"اسم المستخدم","Username","ناوی بەکارهێنەر"))},modifier=Modifier.fillMaxWidth()) }
-        item { OutlinedTextField(displayName,{displayName=it},label={Text(uiText(language,"الاسم","Display name","ناوی پیشاندان"))},modifier=Modifier.fillMaxWidth()) }
-        item { OutlinedTextField(bio,{bio=it},label={Text(uiText(language,"السيرة الذاتية","Bio","دەربارەی من"))},modifier=Modifier.fillMaxWidth(),minLines=3) }
-        item { OutlinedTextField(birthDate,{birthDate=it.take(10)},label={Text(uiText(language,"تاريخ الميلاد YYYY-MM-DD","Birth date YYYY-MM-DD","بەرواری لەدایکبوون YYYY-MM-DD"))},modifier=Modifier.fillMaxWidth(),readOnly=birthDate.isNotBlank(),supportingText={Text("لا يمكن تغيير تاريخ الميلاد بعد تأكيده إلا عبر الدعم")}) }
-        item { Box { OutlinedButton(onClick={countryMenu=true},modifier=Modifier.fillMaxWidth()) { Text(if(countryLabel.isBlank()) "اختر الدولة" else countryLabel) }; DropdownMenu(expanded=countryMenu,onDismissRequest={countryMenu=false}) { countries.forEach { (id,label) -> DropdownMenuItem(text={Text(label)},onClick={ countryId=id; countryLabel=label; cityId=""; cityLabel=""; countryMenu=false; scope.launch { val r=withContext(Dispatchers.IO){ApiClient.cities(context,id)}; if(r.ok) try { val a=JSONObject(r.body).optJSONArray("data") ?: JSONArray(); cities=(0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { it.optString("id") to (it.optJSONObject("names")?.optString(language)?.takeIf { it.isNotBlank() } ?: it.optJSONObject("names")?.optString("en").orEmpty()) } } } catch (_:Exception){} } }) } } } }
-        item { Box { OutlinedButton(onClick={cityMenu=true},modifier=Modifier.fillMaxWidth(),enabled=countryId.isNotBlank()) { Text(if(cityLabel.isBlank()) "اختر المدينة / المنطقة" else cityLabel) }; DropdownMenu(expanded=cityMenu,onDismissRequest={cityMenu=false}) { cities.forEach { (id,label) -> DropdownMenuItem(text={Text(label)},onClick={cityId=id;cityLabel=label;cityMenu=false}) } } } }
-        item { Text(uiText(language,"روابط الحسابات","Social links","بەستەرە کۆمەڵایەتییەکان"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold) }
-        item { OutlinedTextField(instagram,{instagram=it},label={Text("Instagram URL")},modifier=Modifier.fillMaxWidth()) }
-        item { OutlinedTextField(tiktok,{tiktok=it},label={Text("TikTok URL")},modifier=Modifier.fillMaxWidth()) }
-        item { OutlinedTextField(facebook,{facebook=it},label={Text("Facebook URL")},modifier=Modifier.fillMaxWidth(), leadingIcon={Icon(Icons.Default.Groups,null)}) }
-        item { OutlinedTextField(youtube,{youtube=it},label={Text("YouTube URL")},modifier=Modifier.fillMaxWidth(), leadingIcon={Icon(Icons.Default.PlayCircle,null)}) }
-        item { OutlinedTextField(website,{website=it},label={Text("Website URL")},modifier=Modifier.fillMaxWidth(), leadingIcon={Icon(Icons.Default.Language,null)}) }
-        item { OutlinedTextField(otherLink,{otherLink=it},label={Text(uiText(language,"رابط اجتماعي إضافي HTTPS","Additional social URL (HTTPS)","بەستەری کۆمەڵایەتی زیادە HTTPS"))},modifier=Modifier.fillMaxWidth(), leadingIcon={Icon(Icons.Default.Link,null)}) }
-        item { Text(uiText(language,"يمكن ربط Instagram وTikTok وFacebook وYouTube وموقعك ورابط إضافي. يجب أن تبدأ الروابط بـ HTTPS.","Connect Instagram, TikTok, Facebook, YouTube, your website and one extra link. All links must use HTTPS.","دەتوانیت Instagram وTikTok وFacebook وYouTube و ماڵپەڕ و بەستەرێکی تر ببەستیتەوە. هەموو بەستەرەکان دەبێت HTTPS بن."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
-        item { Button(enabled=!loading && ProfileSettingsValidation.isValidUsername(username) && ProfileSettingsValidation.isValidDisplayName(displayName) && birthDate.length==10 && ProfileSettingsValidation.isValidBio(bio),onClick={
+        item { SouqSectionBar(title=uiText(language,"تعديل الهوية","Edit your identity","دەستکاریکردنی ناسنامە"), subtitle=uiText(language,"اسمك وصورتك ومكانك كما يراها الآخرون.","Your name, photo and location as others see them.","ناو و وێنە و شوێنت وەک ئەوانی تر دەیبینن.")) }
+        item {
+            Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(22.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), elevation=CardDefaults.cardElevation(defaultElevation=1.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(username,{username=it},label={Text(uiText(language,"اسم المستخدم","Username","ناوی بەکارهێنەر"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.AlternateEmail,null)})
+                    OutlinedTextField(displayName,{displayName=it},label={Text(uiText(language,"الاسم","Display name","ناوی پیشاندان"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.Badge,null)})
+                    OutlinedTextField(bio,{bio=it},label={Text(uiText(language,"السيرة الذاتية","Bio","دەربارەی من"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),minLines=3,leadingIcon={Icon(Icons.Default.Notes,null)})
+                    SouqDateField(birthDate,{birthDate=it},uiText(language,"تاريخ الميلاد","Birth date","بەرواری لەدایکبوون"),Modifier.fillMaxWidth(),supportingText="لا يمكن تغيير تاريخ الميلاد بعد تأكيده إلا عبر الدعم",readOnly=birthDate.isNotBlank(),yearRange=1920..(java.time.Year.now().value-14),initialYearMillis=946684800000L)
+                    Box { OutlinedButton(onClick={countryMenu=true},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp)) { Icon(Icons.Default.Public,null); Spacer(Modifier.width(8.dp)); Text(if(countryLabel.isBlank()) uiText(language,"اختر الدولة","Choose country","وڵانت هەڵبژێرە") else countryLabel) }; DropdownMenu(expanded=countryMenu,onDismissRequest={countryMenu=false}) { countries.forEach { (id,label) -> DropdownMenuItem(text={Text(label)},onClick={ countryId=id; countryLabel=label; cityId=""; cityLabel=""; countryMenu=false; scope.launch { val r=withContext(Dispatchers.IO){ApiClient.cities(context,id)}; if(r.ok) try { val a=JSONObject(r.body).optJSONArray("data") ?: JSONArray(); cities=(0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { it.optString("id") to (it.optJSONObject("names")?.optString(language)?.takeIf { it.isNotBlank() } ?: it.optJSONObject("names")?.optString("en").orEmpty()) } } } catch (_:Exception){} } }) } } }
+                    Box { OutlinedButton(onClick={cityMenu=true},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),enabled=countryId.isNotBlank()) { Icon(Icons.Default.LocationCity,null); Spacer(Modifier.width(8.dp)); Text(if(cityLabel.isBlank()) uiText(language,"اختر المدينة / المنطقة","Choose city / region","شار ی ناوچە هەڵبژێرە") else cityLabel) }; DropdownMenu(expanded=cityMenu,onDismissRequest={cityMenu=false}) { cities.forEach { (id,label) -> DropdownMenuItem(text={Text(label)},onClick={cityId=id;cityLabel=label;cityMenu=false}) } } }
+                }
+            }
+        }
+        item { SouqSectionBar(title=uiText(language,"روابط الحسابات","Social links","بەستەرە کۆمەڵایەتییەکان"), subtitle=uiText(language,"اربط حساباتك ليظهر زر متابعة واحد في ملفك.","Link your accounts so one button shows on your profile.","هەژمەکانت ببەستەوە بۆ ئەوەی دوگمەیەک لە پرۆفایلت دەربکەوێت.")) }
+        item {
+            Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(22.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), elevation=CardDefaults.cardElevation(defaultElevation=1.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(instagram,{instagram=it},label={Text("Instagram URL")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.PhotoCamera,null)})
+                    OutlinedTextField(tiktok,{tiktok=it},label={Text("TikTok URL")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.MusicVideo,null)})
+                    OutlinedTextField(facebook,{facebook=it},label={Text("Facebook URL")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.Groups,null)})
+                    OutlinedTextField(youtube,{youtube=it},label={Text("YouTube URL")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.PlayCircle,null)})
+                    OutlinedTextField(website,{website=it},label={Text("Website URL")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.Language,null)})
+                    OutlinedTextField(otherLink,{otherLink=it},label={Text(uiText(language,"رابط اجتماعي إضافي HTTPS","Additional social URL (HTTPS)","بەستەری کۆمەڵایەتی زیادە HTTPS"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.Link,null)})
+                    Text(uiText(language,"يمكن ربط Instagram وTikTok وFacebook وYouTube وموقعك ورابط إضافي. يجب أن تبدأ الروابط بـ HTTPS.","Connect Instagram, TikTok, Facebook, YouTube, your website and one extra link. All links must use HTTPS.","دەتوانیت Instagram وTikTok وFacebook وYouTube و ماڵپەڕ و بەستەرێکی تر ببەستیتەوە. هەموو بەستەرەکان دەبێت HTTPS بن."),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        item { Button(enabled=!loading && ProfileSettingsValidation.isValidUsername(username) && ProfileSettingsValidation.isValidDisplayName(displayName) && (birthDate.isBlank() || birthDate.length==10) && ProfileSettingsValidation.isValidBio(bio),onClick={
             val linkValues = listOf("instagram" to instagram,"tiktok" to tiktok,"facebook" to facebook,"youtube" to youtube,"website" to website,"other" to otherLink)
             val invalidLink = linkValues.firstOrNull { (_, value) -> value.isNotBlank() && !ProfileSettingsValidation.isValidSocialUrl(value) }
             if (invalidLink != null) { status = "الرابط ${invalidLink.first} غير صالح. استخدم رابط HTTPS كاملاً بدون مسافات." }
             else {
                 val links=JSONObject(); linkValues.filter { it.second.isNotBlank() }.forEach { (k,v) -> links.put(k,JSONObject().put("url",v.trim())) }
-                val payload=JSONObject().put("username",username.trim()).put("display_name",if(displayName.isBlank()) JSONObject.NULL else displayName.trim()).put("bio",bio.trim()).put("birth_date",birthDate).put("preferred_language",language).put("country_id",if(countryId.isBlank()) JSONObject.NULL else countryId).put("city_id",if(cityId.isBlank()) JSONObject.NULL else cityId).put("avatar_media_id",if(avatarMediaId.isBlank()) JSONObject.NULL else avatarMediaId).put("links",links)
+                val payload=JSONObject().put("username",username.trim()).put("display_name",if(displayName.isBlank()) JSONObject.NULL else displayName.trim()).put("bio",bio.trim()).put("birth_date",if(birthDate.isBlank()) JSONObject.NULL else birthDate).put("preferred_language",language).put("country_id",if(countryId.isBlank()) JSONObject.NULL else countryId).put("city_id",if(cityId.isBlank()) JSONObject.NULL else cityId).put("avatar_media_id",if(avatarMediaId.isBlank()) JSONObject.NULL else avatarMediaId).put("links",links)
                 scope.launch { loading=true; try { val r=withContext(Dispatchers.IO){ApiClient.updateProfile(context,payload)}; if(r.ok) { publicLookupUsername=username.trim(); val refreshed=withContext(Dispatchers.IO){ApiClient.publicProfile(context,username.trim())}; if(refreshed.ok) try { val snapshot=JSONObject(refreshed.body); ownPublicSnapshot=snapshot; profilePostCount=snapshot.optInt("posts_count").toString(); profileReelCount=snapshot.optInt("reels_count").toString(); profileFollowerCount=snapshot.optInt("followers_count").toString(); profileFollowingCount=snapshot.optInt("following_count").toString() } catch (_:Exception) { }; status="تم حفظ الملف الشخصي وتحديث معاينة المنشورات والمتابعين." } else status="فشل الحفظ (${r.status}). تحقق من البيانات وحاول مجدداً." } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_:Exception) { status="تعذر الاتصال بالخادم لحفظ الملف الشخصي." } finally { loading=false } }
             }
-        },modifier=Modifier.fillMaxWidth()) { Text(if(loading) uiText(language,"جارٍ الحفظ…","Saving…","پاشەکەوت دەکرێت…") else uiText(language,"حفظ التعديلات","Save changes","گۆڕانکارییەکان پاشەکەوت بکە")) } }
-        item { Text(uiText(language,"عرض صفحة عامة","Preview a public profile","پیشاندانی پرۆفایلی گشتی"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold) }
+        },modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.buttonColors(containerColor=SouqPalette.Copper,contentColor=Color(0xFF071D18))) { Icon(Icons.Default.SaveAs,null); Spacer(Modifier.width(8.dp)); Text(if(loading) uiText(language,"جارٍ الحفظ…","Saving…","پاشەکەوت دەکرێت…") else uiText(language,"حفظ التعديلات","Save changes","گۆڕانکارییەکان پاشەکەوت بکە"),fontWeight=FontWeight.Bold) } }
+        item { SouqSectionBar(title=uiText(language,"عرض صفحة عامة","Preview a public profile","پیشاندانی پرۆفایلی گشتی"), subtitle=uiText(language,"اكتب اسم مستخدم لعرض صفحته كما يراها الزوار.","Type a username to see their page as visitors do.","ناوی بەکارهێنەرێک بنووسە بۆ بینینی پەڕەکەی.")) }
         item { OutlinedTextField(publicLookupUsername,{publicLookupUsername=it},label={Text(uiText(language,"اسم المستخدم للحساب","Profile username","ناوی بەکارهێنەری پرۆفایل"))},modifier=Modifier.fillMaxWidth()) }
         item { Button(enabled=!loading && publicLookupUsername.isNotBlank(),onClick={ scope.launch { loading=true; val r=withContext(Dispatchers.IO){ApiClient.publicProfile(context,publicLookupUsername.trim())}; loading=false; if(r.ok) try { publicProfile=JSONObject(r.body); publicStatus="تم تحميل الصفحة العامة."; val avatarPath=publicProfile?.optString("avatar_download_url").orEmpty(); val fallbackAvatar=publicProfile?.optString("avatar_url").orEmpty(); if(avatarPath.isNotBlank()) publicProfile?.put("_avatar_url",if(avatarPath.startsWith("https://") || avatarPath.startsWith("http://")) avatarPath else ApiClient.baseUrl(context)+avatarPath) else if(fallbackAvatar.startsWith("https://")) publicProfile?.put("_avatar_url",fallbackAvatar) } catch (_:Exception) { publicStatus="تعذر قراءة بيانات الصفحة العامة." } else { publicProfile=null; publicStatus="الصفحة غير متاحة أو الحساب خاص." } } },modifier=Modifier.fillMaxWidth()) { Text(uiText(language,"عرض الصفحة العامة","View public profile","پرۆفایلی گشتی ببینە")) } }
         publicProfile?.let { p ->
@@ -655,7 +890,7 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                         Row(verticalAlignment=Alignment.CenterVertically) {
                             p.optString("_avatar_url").takeIf { it.isNotBlank() }?.let { AsyncImage(model=it,contentDescription="الصورة العامة",modifier=Modifier.size(82.dp).background(MaterialTheme.colorScheme.surfaceVariant,RoundedCornerShape(50.dp)),contentScale=ContentScale.Crop) }
                             Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) { Text(p.optString("display_name").ifBlank { p.optString("username") },style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold); Text("@${p.optString("username")}",color=MaterialTheme.colorScheme.onSurfaceVariant); Text(p.optString("bio"),style=MaterialTheme.typography.bodySmall) }
+                            Column(Modifier.weight(1f)) { Text(souqCleanText(p.optString("display_name")).ifBlank { souqCleanText(p.optString("username")) },style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold); Text("@${souqCleanText(p.optString("username"))}",color=MaterialTheme.colorScheme.onSurfaceVariant); Text(souqCleanText(p.optString("bio")),style=MaterialTheme.typography.bodySmall) }
                         }
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                             ProfileStat(uiText(language,"منشورات","Posts","بابەتەکان"),p.optInt("posts_count").toString())
@@ -690,7 +925,7 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                 dismissButton={TextButton(onClick={accountReportOpen=false}){Text("إلغاء")}}
             ) }
             item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) { OutlinedButton(modifier=Modifier.weight(1f),onClick={ scope.launch { val r=withContext(Dispatchers.IO){ApiClient.userFollowList(context,p.optString("user_id"),"followers")}; if(r.ok){publicFollowList=JSONArray(r.body);publicFollowListTitle="المتابعون"}else publicStatus="تعذر تحميل المتابعين" } }) { Text("المتابعون (${p.optInt("followers_count")})") }; OutlinedButton(modifier=Modifier.weight(1f),onClick={ scope.launch { val r=withContext(Dispatchers.IO){ApiClient.userFollowList(context,p.optString("user_id"),"following")}; if(r.ok){publicFollowList=JSONArray(r.body);publicFollowListTitle="يتابع"}else publicStatus="تعذر تحميل قائمة المتابَعين" } }) { Text("يتابع (${p.optInt("following_count")})") } } }
-            publicFollowList?.let { list -> item { Text(publicFollowListTitle,fontWeight=FontWeight.Bold); if(list.length()==0) Text("القائمة فارغة أو غير متاحة بسبب الخصوصية.") else (0 until list.length()).forEach { idx -> val person=list.optJSONObject(idx) ?: JSONObject(); Text("${person.optString("display_name").ifBlank { person.optString("username") }}  @${person.optString("username")}",modifier=Modifier.padding(vertical=3.dp)) } } }
+            publicFollowList?.let { list -> item { Text(publicFollowListTitle,fontWeight=FontWeight.Bold); if(list.length()==0) Text("القائمة فارغة أو غير متاحة بسبب الخصوصية.") else (0 until list.length()).forEach { idx -> val person=list.optJSONObject(idx) ?: JSONObject(); Text("${souqCleanText(person.optString("display_name")).ifBlank { souqCleanText(person.optString("username")) }}  @${souqCleanText(person.optString("username"))}",modifier=Modifier.padding(vertical=3.dp)) } } }
             item {
                 val profileLinks=p.optJSONObject("links") ?: JSONObject()
                 val linkLabels=mapOf("instagram" to "Instagram","tiktok" to "TikTok","facebook" to "Facebook","youtube" to "YouTube","website" to "Website","other" to uiText(language,"رابط إضافي","Other link","بەستەری تر"))
@@ -704,7 +939,7 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
                     }
                 }
             }
-            item { Text("المنشورات العامة",fontWeight=FontWeight.Bold); val posts=p.optJSONArray("posts") ?: JSONArray(); if(posts.length()==0) Text("لا توجد منشورات عامة.") else (0 until posts.length()).forEach { i -> val post=posts.optJSONObject(i) ?: JSONObject(); Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) { Text(post.optString("body")); val media=post.optJSONArray("media") ?: JSONArray(); (0 until media.length()).forEach { mediaIndex -> SocialMediaImage(media.optString(mediaIndex)) } } } }
+            item { Text("المنشورات العامة",fontWeight=FontWeight.Bold); val posts=p.optJSONArray("posts") ?: JSONArray(); if(posts.length()==0) Text("لا توجد منشورات عامة.") else (0 until posts.length()).forEach { i -> val post=posts.optJSONObject(i) ?: JSONObject(); Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) { Text(souqCleanText(post.optString("body"))); val media=post.optJSONArray("media") ?: JSONArray(); (0 until media.length()).forEach { mediaIndex -> SocialMediaImage(media.optString(mediaIndex)) } } } }
             item {
                 val profileReels = p.optJSONArray("reels") ?: JSONArray()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -749,127 +984,142 @@ private fun ProfileScreen(language: String, onNavigate: (Screen) -> Unit) {
 
 @Composable
 private fun WelcomeScreen(language: String, onNavigate: (Screen) -> Unit, onLanguage: (String) -> Unit) {
-    var secondsRemaining by remember { mutableIntStateOf(20) }
     var logoVisible by remember { mutableStateOf(false) }
     val logoScale by animateFloatAsState(
         targetValue = if (logoVisible) 1f else 0.84f,
         animationSpec = spring(dampingRatio = 0.62f, stiffness = 170f),
         label = "welcome-logo-scale"
     )
-
-    // Use a monotonic deadline so scheduling delays do not extend the 20-second intro.
-    // The timer is scoped to this screen and cannot trigger a second navigation.
-    LaunchedEffect(Unit) {
-        logoVisible = true
-        val deadline = SystemClock.elapsedRealtime() + 20_000L
-        while (true) {
-            val remainingMillis = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            secondsRemaining = ((remainingMillis + 999L) / 1_000L).toInt()
-            if (remainingMillis == 0L) break
-            delay(minOf(250L, remainingMillis))
-        }
-        secondsRemaining = 0
-        onNavigate(Screen.LOGIN)
+    LaunchedEffect(Unit) { logoVisible = true }
+    // Slow breathing copper halo behind the brand mark.
+    val glowPulse by rememberInfiniteTransition(label = "welcome-glow").animateFloat(
+        initialValue = 0.13f,
+        targetValue = 0.28f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
+        label = "welcome-glow-alpha"
+    )
+    val circle = androidx.compose.foundation.shape.CircleShape
+    val slides = listOf(
+        Triple(SouqIcons.Store, uiText(language, "تسوّق من متاجر موثوقة", "Shop from trusted stores", "لە فرۆشگای متمانەپێکراو بکڕە"), uiText(language, "اكتشف منتجات من تجار حول العالم بأسعار واضحة.", "Discover products from sellers around the world.", "بەرهەم لە فرۆشیارانی هەموو جیهان بدۆزەرەوە.")),
+        Triple(SouqIcons.Chat, uiText(language, "تواصل مباشرة مع التاجر", "Chat directly with sellers", "راستەوخۆ لەگەڵ فرۆشیار قسە بکە"), uiText(language, "اسأل عن أي تفصيل قبل أن تشتري.", "Ask anything before you buy.", "پێش کڕین هەر پرسیارێک بکە.")),
+        Triple(SouqIcons.Reels, uiText(language, "شاهد وشارك", "Watch and share", "ببینە و هاوبەش بکە"), uiText(language, "فيديوهات قصيرة ومجتمع نشط حول ما تحب.", "Short videos and a lively community around what you love.", "ڤیدیۆی کورت و کۆمەڵگایەکی چالاک."))
+    )
+    val pagerState = rememberPagerState(pageCount = { slides.size })
+    LaunchedEffect(pagerState.currentPage) {
+        delay(3800)
+        pagerState.animateScrollToPage((pagerState.currentPage + 1) % slides.size)
     }
-
-    val welcomeTitle = when (language) {
-        "en" -> "Welcome to GLOBAL SOUQ"
-        "ku" -> "بەخێربێیت بۆ GLOBAL SOUQ"
-        else -> "أهلاً بك في GLOBAL SOUQ"
-    }
-    val welcomeSubtitle = when (language) {
-        "en" -> "Your world, your marketplace. Discover, shop and connect without borders."
-        "ku" -> "جیهانی تایبەتی تۆ؛ بازاڕ بکە، بدۆزەرەوە و پەیوەندی بکە بەبێ سنوور."
-        else -> "عالمك الخاص؛ اكتشف وتسوق وتواصل، وافتح لنفسك آفاقاً بلا حدود."
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 28.dp, vertical = 22.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onLanguage("ar") }) {
-                Text("العربية", color = if (language == "ar") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = { onLanguage("en") }) {
-                Text("EN", color = if (language == "en") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = { onLanguage("ku") }) {
-                Text("کوردی", color = if (language == "ku") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF05241F), SouqPalette.PetrolDeep, SouqPalette.Petrol, SouqPalette.PetrolSoft)))) {
+        // Decorative field: copper discs, thin rings and a diagonal sheen.
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 70.dp, y = (-50).dp).size(240.dp).background(SouqPalette.Copper.copy(alpha = 0.20f), circle))
+        Box(Modifier.align(Alignment.BottomStart).offset(x = (-60).dp, y = 60.dp).size(200.dp).background(Color.White.copy(alpha = 0.06f), circle))
+        Box(Modifier.align(Alignment.TopStart).offset(x = (-36).dp, y = 150.dp).size(84.dp).border(2.dp, SouqPalette.Copper.copy(alpha = 0.30f), circle))
+        Box(Modifier.align(Alignment.BottomEnd).offset(x = 30.dp, y = (-130).dp).size(56.dp).border(2.dp, Color.White.copy(alpha = 0.25f), circle))
+        Box(
+            Modifier.matchParentSize().graphicsLayer { rotationZ = -18f }
+                .background(Brush.linearGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.05f), Color.Transparent)))
+        )
         Column(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Image(
-                painter = painterResource(R.drawable.global_souq_globe),
-                contentDescription = "GLOBAL SOUQ globe and golden arrow logo",
-                modifier = Modifier.size(258.dp).graphicsLayer(scaleX = logoScale, scaleY = logoScale, alpha = logoScale),
-                contentScale = ContentScale.Fit
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                listOf("ar" to "العربية", "en" to "EN", "ku" to "کوردی").forEach { (code, label) ->
+                    Box(
+                        Modifier.padding(start = 6.dp).clip(RoundedCornerShape(50))
+                            .background(if (language == code) SouqPalette.Copper else Color.White.copy(alpha = 0.10f))
+                            .border(1.dp, if (language == code) Color.Transparent else Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                            .clickable { onLanguage(code) }.padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) { Text(label, color = if (language == code) SouqPalette.PetrolDeep else Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold) }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Box(contentAlignment = Alignment.Center) {
+                Box(Modifier.size(238.dp).background(SouqPalette.Copper.copy(alpha = glowPulse), circle))
+                Box(Modifier.size(208.dp).border(1.5.dp, SouqPalette.Copper.copy(alpha = 0.45f), circle))
+                SouqBrandMark(
+                    modifier = Modifier
+                        .size(190.dp)
+                        .graphicsLayer(scaleX = logoScale, scaleY = logoScale, alpha = logoScale),
+                    animated = true
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("GLOBAL SOUQ", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, letterSpacing = 1.15.sp)
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.width(64.dp).height(3.dp).background(SouqPalette.Copper, RoundedCornerShape(8.dp)))
+            androidx.compose.foundation.pager.HorizontalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f)) { page ->
+                val (slideIcon, slideTitle, slideText) = slides[page]
+                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier.size(104.dp).background(Color.White.copy(alpha = 0.10f), circle)
+                            .border(1.dp, Color.White.copy(alpha = 0.18f), circle),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(Modifier.size(76.dp).background(Brush.linearGradient(listOf(SouqPalette.Copper, Color(0xFFF2CC7B))), circle), contentAlignment = Alignment.Center) {
+                            Icon(slideIcon, contentDescription = null, tint = SouqPalette.PetrolDeep, modifier = Modifier.size(38.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(18.dp))
+                    Text(slideTitle, style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    Text(slideText, style = MaterialTheme.typography.bodyLarge, color = Color.White.copy(alpha = 0.8f), lineHeight = 26.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                repeat(slides.size) { index ->
+                    val selected = pagerState.currentPage == index
+                    Box(Modifier.padding(horizontal = 3.dp).height(8.dp).width(if (selected) 26.dp else 8.dp).background(if (selected) SouqPalette.Copper else Color.White.copy(alpha = 0.35f), RoundedCornerShape(50)))
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                "GLOBAL SOUQ  ·  v${BuildConfig.VERSION_NAME}",
+                color = Color.White.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold
             )
             Spacer(Modifier.height(8.dp))
-            Text(
-                "GLOBAL SOUQ",
-                fontSize = 30.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.primary,
-                letterSpacing = 1.15.sp
-            )
-            Spacer(Modifier.height(13.dp))
-            Box(Modifier.width(58.dp).height(3.dp).background(MaterialTheme.colorScheme.secondary, RoundedCornerShape(8.dp)))
-            Spacer(Modifier.height(22.dp))
-            Text(
-                welcomeTitle,
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                welcomeSubtitle,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                lineHeight = 27.sp,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-            )
-        }
-
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            LinearProgressIndicator(
-                progress = secondsRemaining / 20f,
-                modifier = Modifier.fillMaxWidth().height(4.dp),
-                color = MaterialTheme.colorScheme.secondary,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                when (language) {
-                    "en" -> "Taking you to sign in in $secondsRemaining seconds"
-                    "ku" -> "لە $secondsRemaining چرکەدا دەچیتە چوونەژوورەوە"
-                    else -> "سيتم نقلك إلى تسجيل الدخول خلال $secondsRemaining ثانية"
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelLarge
-            )
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Gold gradient CTA with a light band along its top edge.
+                Box(
+                    Modifier.fillMaxWidth().height(56.dp)
+                        .graphicsLayer { shadowElevation = 18f; shape = RoundedCornerShape(18.dp); clip = true }
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Brush.linearGradient(listOf(SouqPalette.Copper, Color(0xFFF2CC7B))))
+                        .clickable { onNavigate(Screen.LOGIN) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth().height(24.dp).align(Alignment.TopCenter)
+                            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.25f), Color.Transparent)))
+                    )
+                    Text(uiText(language, "تسجيل الدخول", "Sign in", "چوونەژوورەوە"), color = SouqPalette.PetrolDeep, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                }
+                OutlinedButton(
+                    onClick = { onNavigate(Screen.REGISTER) },
+                    modifier = Modifier.fillMaxWidth().height(54.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                ) { Text(uiText(language, "إنشاء حساب جديد", "Create account", "هەژمار دروست بکە"), fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }
 
 @Composable
-internal fun SouqBrandMark(modifier: Modifier = Modifier) {
-    Image(
-        painter = painterResource(R.drawable.global_souq_globe),
-        contentDescription = "GLOBAL SOUQ",
-        modifier = modifier,
-        contentScale = ContentScale.Fit
-    )
+internal fun SouqBrandMark(modifier: Modifier = Modifier, showRing: Boolean = true, animated: Boolean = false) {
+    SouqLogo3D(modifier = modifier, animated = animated, showTile = false)
+}
+
+private fun passwordStrength(p: String): Int {
+    var score = 0
+    if (p.length >= 12) score++
+    if (p.any { it.isUpperCase() } && p.any { it.isLowerCase() }) score++
+    if (p.any { it.isDigit() }) score++
+    if (p.any { !it.isLetterOrDigit() }) score++
+    return score
 }
 
 @Composable
@@ -877,12 +1127,15 @@ private fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) ->
     val isLogin = screen == Screen.LOGIN
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val prefs = remember { context.getSharedPreferences("gsq_auth_ui", android.content.Context.MODE_PRIVATE) }
+    val circle = androidx.compose.foundation.shape.CircleShape
     var identifier by remember { mutableStateOf("") }
     var contactMethod by remember { mutableStateOf("email") }
     var countryCode by remember { mutableStateOf("+966") }
     var countryMenu by remember { mutableStateOf(false) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var passwordVisible by remember { mutableStateOf(false) }
     var birthDate by remember { mutableStateOf("") }
     var stage by remember { mutableIntStateOf(0) }
@@ -890,208 +1143,610 @@ private fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) ->
     var loading by remember { mutableStateOf(false) }
     var challengeId by remember { mutableStateOf("") }
     var otpCode by remember { mutableStateOf("") }
+    var failedAttempts by remember { mutableIntStateOf(0) }
     var showApiSettings by remember { mutableStateOf(false) }
     var apiUrl by remember { mutableStateOf(ApiClient.baseUrl(context)) }
     var apiConnectionMessage by remember { mutableStateOf("") }
+    BackHandler { if (!isLogin && challengeId.isNotBlank()) { challengeId = ""; otpCode = ""; statusMessage = "" } else if (!isLogin && stage > 0) stage-- else onNavigate(Screen.WELCOME) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val shake = remember { androidx.compose.animation.core.Animatable(0f) }
+    val lastIdentifier = remember(isLogin) { prefs.getString("last_identifier", "").orEmpty() }
+    LaunchedEffect(statusMessage) {
+        if (statusMessage.isNotBlank() && !statusMessage.startsWith("تم")) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+            repeat(3) { shake.animateTo(10f, androidx.compose.animation.core.tween(45)); shake.animateTo(-10f, androidx.compose.animation.core.tween(45)) }
+            shake.animateTo(0f, androidx.compose.animation.core.tween(45))
+        }
+    }
     val countries = listOf("+1" to "US/CA", "+20" to "EG", "+44" to "UK", "+49" to "DE", "+90" to "TR", "+962" to "JO", "+964" to "IQ", "+965" to "KW", "+966" to "SA", "+971" to "AE", "+972" to "PS", "+973" to "BH", "+974" to "QA", "+961" to "LB", "+963" to "SY", "+212" to "MA", "+216" to "TN", "+213" to "DZ", "+218" to "LY", "+34" to "ES", "+33" to "FR")
+    LaunchedEffect(isLogin) {
+        identifier = if (isLogin) prefs.getString("last_identifier", "").orEmpty() else ""
+        password = ""; confirmPassword = ""; stage = 0; statusMessage = ""; challengeId = ""; otpCode = ""; failedAttempts = 0
+        if (isLogin && prefs.getBoolean("just_verified", false)) {
+            statusMessage = uiText(language, "تم توثيق حسابك. سجّل الدخول الآن.", "Your account is verified. Sign in now.", "هەژمارەکەت پشتڕاستکرایەوە. ئێستا بچۆ ژوورەوە.")
+            prefs.edit().putBoolean("just_verified", false).apply()
+        }
+    }
     val title = when (language) {
         "en" -> if (isLogin) "Welcome back" else "Create your account"
         "ku" -> if (isLogin) "بەخێربێیتەوە" else "هەژمار دروست بکە"
         else -> if (isLogin) "أهلاً بعودتك" else "إنشاء حساب جديد"
     }
+    val subtitle = uiText(
+        language,
+        if (isLogin) "سجّل الدخول بأمان لمتابعة التسوق والتواصل" else "خطوات بسيطة لتصبح جزءاً من مجتمع GLOBAL SOUQ",
+        if (isLogin) "Sign in securely to keep shopping and connecting" else "A few simple steps to join the GLOBAL SOUQ community",
+        if (isLogin) "بە ئارامی بچۆ ژوورەوە بۆ بەردەوامبوون لە بازاڕکردن" else "چەند هەنگاوێکی سادە بۆ بوون بە ئەندامی GLOBAL SOUQ"
+    )
     val normalizedIdentifier = if (!isLogin && contactMethod == "phone") countryCode + identifier.filter { it in '0'..'9' }.trimStart('0') else identifier.trim()
-    Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 18.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-            TextButton(onClick = { if (!isLogin && stage > 0) stage-- else onNavigate(Screen.WELCOME) }) {
-                Icon(Icons.Default.ArrowBack, null); Spacer(Modifier.width(5.dp)); Text(if (language == "en") "Back" else "رجوع")
+    fun doLogin() {
+        if (loading) return
+        if (identifier.isBlank() || password.isBlank()) { statusMessage = uiText(language, "أدخل بيانات تسجيل الدخول.", "Enter your login details.", "زانیاری چوونەژوورەوە بنووسە."); return }
+        scope.launch {
+            loading = true
+            val result = withContext(Dispatchers.IO) { ApiClient.login(context, identifier.trim(), password) }
+            loading = false
+            if (result.ok) {
+                prefs.edit().putString("last_identifier", identifier.trim()).apply()
+                statusMessage = "تم تسجيل الدخول بنجاح."
+                val mustChange = try { JSONObject(result.body).optBoolean("must_change_password", false) } catch (_: Exception) { false }
+                onNavigate(if (mustChange) Screen.PASSWORD_CHANGE else Screen.HOME)
+            } else {
+                failedAttempts++
+                statusMessage = "تعذر تسجيل الدخول: ${authApiErrorMessage(result.status, result.body, language)}"
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.size(78.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp)), contentAlignment = Alignment.Center) {
-            SouqBrandMark(Modifier.fillMaxSize().padding(17.dp))
+    }
+    fun doRegister() {
+        if (loading) return
+        if (!isValidRegistrationPassword(password)) { statusMessage = "كلمة المرور يجب أن تكون 12–128 بايتاً، وفق متطلبات الأمان."; return }
+        scope.launch {
+            loading = true
+            val result = withContext(Dispatchers.IO) { ApiClient.register(context, username.trim(), normalizedIdentifier, password, birthDate.trim()) }
+            loading = false
+            statusMessage = if (result.ok) "تم إنشاء الحساب. أدخل رمز التحقق المرسل إليك." else "تعذر إنشاء الحساب: ${authApiErrorMessage(result.status, result.body, language)}"
+            if (result.ok) try { val response = JSONObject(result.body); challengeId = response.optString("challenge_id"); otpCode = response.optString("development_otp") } catch (_: Exception) { challengeId = "" }
         }
-        Spacer(Modifier.height(12.dp))
-        Text("GLOBAL SOUQ", fontSize = 23.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, letterSpacing = 1.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-        Text(if (isLogin) { if (language == "en") "Sign in securely to continue" else "سجّل الدخول بأمان للمتابعة" } else { if (language == "en") "A few simple steps to join the community" else "خطوات بسيطة لإنشاء حسابك" }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(20.dp))
-        if (!isLogin) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                listOf("وسيلة التواصل", "بياناتك", "كلمة المرور").forEachIndexed { index, label ->
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.fillMaxWidth().height(4.dp).background(if (index <= stage) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp)))
-                        Text(if (language == "en") listOf("Contact", "Details", "Password")[index] else label, fontSize = 10.sp, color = if (index == stage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    fun doVerify() {
+        if (loading || otpCode.length != 6) return
+        scope.launch {
+            loading = true
+            val purpose = if (contactMethod == "email") "verify_email" else "verify_phone"
+            val verified = withContext(Dispatchers.IO) { ApiClient.verifyOtp(context, challengeId, purpose, otpCode) }
+            loading = false
+            statusMessage = if (verified.ok) "تم توثيق الحساب. يمكنك تسجيل الدخول الآن." else "فشل التحقق: ${authApiErrorMessage(verified.status, verified.body, language)}"
+            if (verified.ok) {
+                prefs.edit().putString("last_identifier", normalizedIdentifier).putBoolean("just_verified", true).apply()
+                challengeId = ""; otpCode = ""
+                onNavigate(Screen.LOGIN)
+            }
+        }
+    }
+
+    val stepLabels = listOf(
+        uiText(language, "التواصل", "Contact", "پەیوەندی"),
+        uiText(language, "بياناتك", "Details", "زانیاری"),
+        uiText(language, "الأمان", "Security", "ئاسایش"),
+        uiText(language, "التحقق", "Verify", "دڵنیابوونەوە")
+    )
+    val currentStep = if (!isLogin && challengeId.isNotBlank()) 3 else stage
+
+    Column(
+        Modifier.fillMaxSize()
+            .background(
+                // Warm brand wash at the top fading into the page background.
+                Brush.verticalGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.30f),
+                        MaterialTheme.colorScheme.background,
+                        MaterialTheme.colorScheme.background
+                    )
+                )
+            )
+            .verticalScroll(rememberScrollState())
+    ) {
+        SouqGradientHero(
+            title = title,
+            subtitle = subtitle,
+            eyebrow = "GLOBAL SOUQ",
+            leading = {
+                SouqHeroIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    label = uiText(language, "رجوع", "Back", "گەڕانەوە"),
+                    onClick = {
+                        if (!isLogin && challengeId.isNotBlank()) { challengeId = ""; otpCode = ""; statusMessage = "" }
+                        else if (!isLogin && stage > 0) stage--
+                        else onNavigate(Screen.WELCOME)
+                    }
+                )
+            },
+            trailing = {
+                SouqHeroIconButton(
+                    icon = Icons.Default.Settings,
+                    label = uiText(language, "إعدادات الخادم", "Server settings", "ڕێکخستنی سێرڤەر"),
+                    onClick = { apiUrl = ApiClient.baseUrl(context); apiConnectionMessage = ""; showApiSettings = true }
+                )
+            }
+        )
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            SouqSegmented(
+                options = listOf(
+                    uiText(language, "تسجيل الدخول", "Sign in", "چوونەژوورەوە"),
+                    uiText(language, "حساب جديد", "New account", "هەژماری نوێ")
+                ),
+                selectedIndex = if (isLogin) 0 else 1,
+                onSelect = { index ->
+                    val wantLogin = index == 0
+                    if (wantLogin != isLogin) {
+                        passwordVisible = false
+                        statusMessage = ""
+                        onNavigate(if (wantLogin) Screen.LOGIN else Screen.REGISTER)
                     }
                 }
+            )
+            if (!isLogin) {
+                SouqStepRail(labels = stepLabels, currentStep = currentStep)
             }
-            Spacer(Modifier.height(16.dp))
-        }
-        Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-                if (isLogin) {
-                    OutlinedTextField(identifier, { identifier = it }, label = { Text(if (language == "en") "Username, email or phone number" else "اسم المستخدم أو البريد الإلكتروني أو رقم الهاتف") }, leadingIcon = { Icon(Icons.Default.AlternateEmail, null, tint = MaterialTheme.colorScheme.primary) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text(if (language == "en") "Password" else "كلمة المرور") },
-                        leadingIcon = { Icon(Icons.Default.Lock, null, tint = MaterialTheme.colorScheme.primary) },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(
-                                    if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (passwordVisible) "إخفاء كلمة المرور" else "إظهار كلمة المرور",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+            Card(
+                Modifier.fillMaxWidth().animateContentSize().graphicsLayer { translationX = shake.value },
+                shape = RoundedCornerShape(28.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.5.dp,
+                    Brush.linearGradient(listOf(Color(0xFFE9C46A), MaterialTheme.colorScheme.outlineVariant, Color(0xFFE9C46A)))
+                )
+            ) {
+                Column(Modifier.padding(horizontal = 20.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (!isLogin && challengeId.isBlank()) {
+                        val stageIcon = when (stage) { 0 -> Icons.Default.AlternateEmail; 1 -> Icons.Default.PersonOutline; else -> Icons.Default.Security }
+                        val stageTitle = when (stage) {
+                            0 -> uiText(language, "كيف تريد التسجيل؟", "How would you like to sign up?", "چۆن دەتەوێت تۆمار بیت؟")
+                            1 -> uiText(language, "بيانات الحساب", "Account details", "زانیاری هەژمار")
+                            else -> uiText(language, "أنشئ كلمة مرور قوية", "Create a strong password", "وشەی نهێنییەکی بەهێز دروست بکە")
+                        }
+                        val stageHint = when (stage) {
+                            0 -> uiText(language, "نستخدمه لتأكيد هويتك وحماية حسابك.", "We use it to verify you and protect your account.", "بۆ پشتڕاستکردنەوەی ناسنامەت و پاراستنی هەژمارەکەت بەکاری دەهێنین.")
+                            1 -> uiText(language, "اختر اسماً يعرفك به الآخرون.", "Pick a name others will know you by.", "ناوێک هەڵبژێرە کە خەڵک پێی بتناسن.")
+                            else -> uiText(language, "كلمة مرورك لا يراها أحد، حتى فريق GLOBAL SOUQ.", "Nobody sees your password, not even the GLOBAL SOUQ team.", "کەس وشەی نهێنیت نابینێت، تەنانەت تیمی GLOBAL SOUQیش.")
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.primaryContainer, circle), contentAlignment = Alignment.Center) {
+                                Icon(stageIcon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stageTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(stageHint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    if (isLogin) {
+                        if (lastIdentifier.isNotBlank() && identifier == lastIdentifier && password.isEmpty()) {
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)).padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                SouqAvatarInitial(lastIdentifier.trimStart('@'), 42.dp)
+                                Column(Modifier.weight(1f)) {
+                                    Text(uiText(language, "مرحباً بعودتك", "Welcome back", "بەخێربێیتەوە"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(lastIdentifier, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                }
+                                TextButton(onClick = { identifier = ""; prefs.edit().remove("last_identifier").apply() }) {
+                                    Text(uiText(language, "ليس أنت؟", "Not you?", "تۆ نیت؟"), style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                        val idIcon = when {
+                            identifier.contains('@') -> Icons.Default.Email
+                            identifier.trim().firstOrNull()?.let { it == '+' || it.isDigit() } == true -> Icons.Default.Phone
+                            else -> Icons.Default.AlternateEmail
+                        }
+                        SouqTextField(
+                            value = identifier,
+                            onValueChange = { identifier = it },
+                            label = uiText(language, "اسم المستخدم أو البريد أو رقم الهاتف", "Username, email or phone", "ناوی بەکارهێنەر، ئیمەیڵ یان ژمارە"),
+                            leadingIcon = idIcon,
+                            keyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                        )
+                        SouqTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = uiText(language, "كلمة المرور", "Password", "وشەی نهێنی"),
+                            leadingIcon = Icons.Default.Lock,
+                            isPassword = true,
+                            passwordVisible = passwordVisible,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                            onDone = { doLogin() },
+                            trailing = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = uiText(language, "إظهار أو إخفاء كلمة المرور", "Show or hide password", "پیشاندان یان شاردنەوەی وشەی نهێنی"),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { onNavigate(Screen.FORGOT_PASSWORD) }) {
+                                Text(
+                                    uiText(language, "نسيت كلمة المرور؟", "Forgot password?", "وشەی نهێنیت لەبیرچووە؟"),
+                                    color = if (failedAttempts >= 3) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                    fontWeight = if (failedAttempts >= 3) FontWeight.Bold else FontWeight.Medium,
+                                    style = MaterialTheme.typography.labelLarge
                                 )
                             }
-                        },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp)
+                        }
+                        if (failedAttempts >= 3) {
+                            SouqHintCard(
+                                icon = Icons.Default.SupportAgent,
+                                title = uiText(language, "تواجه صعوبة؟", "Having trouble?", "کێشەت هەیە؟"),
+                                body = uiText(
+                                    language,
+                                    "جرّب «نسيت كلمة المرور»، أو تحقق من اتصال الخادم من أيقونة الإعدادات أعلى الشاشة.",
+                                    "Try \u201cForgot password\u201d, or check the server connection from the settings icon above.",
+                                    "«وشەی نهێنیت لەبیرچووە» تاقی بکەرەوە یان پەیوەندی سێرڤەر بپشکنە."
+                                )
+                            )
+                        }
+                        SouqPrimaryButton(
+                            label = uiText(language, "تسجيل الدخول", "Sign in", "چوونەژوورەوە"),
+                            onClick = { doLogin() },
+                            enabled = identifier.isNotBlank() && password.isNotBlank(),
+                            loading = loading,
+                            icon = Icons.Default.Login
+                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+                        ) {
+                            Icon(Icons.Default.Lock, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                uiText(language, "كلمة مرورك تُخزَّن مشفّرة ولا يراها أحد.", "Your password is stored encrypted and nobody can read it.", "وشەی نهێنیت بە شێوەی کۆدکراو پارێزراوە."),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(Modifier.weight(1f).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                            Text(uiText(language, "أو", "or", "یان"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Box(Modifier.weight(1f).height(1.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                        }
+                        SouqGhostButton(
+                            label = uiText(language, "إنشاء حساب جديد", "Create a new account", "هەژماری نوێ دروست بکە"),
+                            onClick = { statusMessage = ""; onNavigate(Screen.REGISTER) },
+                            icon = Icons.Default.PersonAdd
+                        )
+                    } else if (challengeId.isNotBlank()) {
+                        Box(
+                            Modifier.size(66.dp).background(MaterialTheme.colorScheme.primaryContainer, circle).align(Alignment.CenterHorizontally),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Default.MarkEmailRead, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp)) }
+                        Text(
+                            uiText(language, "أدخل رمز التحقق", "Enter the verification code", "کۆدی دڵنیابوونەوە بنووسە"),
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
+                        Text(
+                            uiText(language, "أرسلنا رمزاً من 6 أرقام إلى $normalizedIdentifier", "We sent a 6-digit code to $normalizedIdentifier", "کۆدێکی ٦ ژمارەییمان نارد بۆ $normalizedIdentifier"),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.fillMaxWidth()
+                        )
+                        SouqOtpInput(otpCode, { otpCode = it }, onDone = { doVerify() })
+                        SouqPrimaryButton(
+                            label = uiText(language, "تأكيد الرمز", "Verify code", "دووپاتکردنەوەی کۆد"),
+                            onClick = { doVerify() },
+                            enabled = otpCode.length == 6,
+                            loading = loading,
+                            icon = Icons.Default.VerifiedUser
+                        )
+                        SouqGhostButton(
+                            label = uiText(language, "تعديل البيانات", "Edit my details", "دەستکاریکردنی زانیاری"),
+                            onClick = { challengeId = ""; otpCode = ""; statusMessage = ""; stage = 0 },
+                            icon = Icons.AutoMirrored.Filled.ArrowBack
+                        )
+                    } else if (stage == 0) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            listOf("email" to Icons.Default.Email, "phone" to Icons.Default.Phone).forEach { (method, methodIcon) ->
+                                val selected = contactMethod == method
+                                Column(
+                                    Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                                        .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                        .border(1.5.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(18.dp))
+                                        .clickable { contactMethod = method; identifier = "" }.padding(14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(methodIcon, null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+                                    Text(
+                                        if (method == "email") uiText(language, "البريد الإلكتروني", "Email", "ئیمەیڵ") else uiText(language, "رقم الهاتف", "Phone", "ژمارەی مۆبایل"),
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                }
+                            }
+                        }
+                        if (contactMethod == "phone") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Top) {
+                                Box {
+                                    Column(Modifier.width(116.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(uiText(language, "رمز الدولة", "Country", "کۆدی وڵات"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
+                                        Box(
+                                            Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp))
+                                                .clickable { countryMenu = true },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                Text(countryCode, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyLarge)
+                                                Icon(Icons.Default.ArrowDropDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                    DropdownMenu(expanded = countryMenu, onDismissRequest = { countryMenu = false }) {
+                                        countries.forEach { (code, country) ->
+                                            DropdownMenuItem(text = { Text("$country  $code") }, onClick = { countryCode = code; countryMenu = false })
+                                        }
+                                    }
+                                }
+                                SouqTextField(
+                                    value = identifier,
+                                    onValueChange = { identifier = it },
+                                    label = uiText(language, "رقم الهاتف", "Phone number", "ژمارەی مۆبایل"),
+                                    modifier = Modifier.weight(1f),
+                                    leadingIcon = Icons.Default.Phone,
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Phone,
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                    state = if (identifier.isNotBlank()) isValidRegistrationPhone(normalizedIdentifier) else null,
+                                    supportingText = if (identifier.isNotBlank()) uiText(language, "سنرسل الرمز إلى: $normalizedIdentifier", "We will send the code to: $normalizedIdentifier", "کۆدەکە دەنێرین بۆ: $normalizedIdentifier") else null
+                                )
+                            }
+                        } else {
+                            SouqTextField(
+                                value = identifier,
+                                onValueChange = { identifier = it },
+                                label = uiText(language, "البريد الإلكتروني", "Email address", "ئیمەیڵ"),
+                                leadingIcon = Icons.Default.Email,
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Email,
+                                imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                                state = if (identifier.length > 4) isValidRegistrationEmail(identifier) else null,
+                                supportingText = uiText(language, "سنرسل لك رمز تحقق على هذه الوسيلة.", "We will send you a verification code here.", "کۆدی دڵنیابوونەوە بۆ ئێرە دەنێرین.")
+                            )
+                        }
+                        SouqPrimaryButton(
+                            label = uiText(language, "متابعة", "Continue", "بەردەوامبە"),
+                            onClick = {
+                                val valid = if (contactMethod == "email") isValidRegistrationEmail(identifier) else isValidRegistrationPhone(normalizedIdentifier)
+                                if (!valid) statusMessage = if (contactMethod == "email") "أدخل بريداً إلكترونياً صالحاً." else "أدخل رقم هاتف صحيحاً مع رمز الدولة."
+                                else { statusMessage = ""; stage = 1 }
+                            },
+                            enabled = identifier.isNotBlank(),
+                            icon = Icons.AutoMirrored.Filled.ArrowForward
+                        )
+                    } else if (stage == 1) {
+                        SouqTextField(
+                            value = username,
+                            onValueChange = { username = it.filter { c -> c.isLetterOrDigit() || c == '_' || c == '.' || c == '-' }.take(32) },
+                            label = uiText(language, "اسم المستخدم", "Username", "ناوی بەکارهێنەر"),
+                            leadingIcon = Icons.Default.PersonOutline,
+                            state = if (username.isBlank()) null else isValidRegistrationUsername(username),
+                            supportingText = uiText(language, "من 3 إلى 32: أحرف وأرقام و . _ -", "3 to 32: letters, numbers and . _ -", "٣ بۆ ٣٢: پیت و ژمارە و . _ -")
+                        )
+                        val suggestionBase = identifier.substringBefore('@').filter { it.isLetterOrDigit() }.lowercase().take(20)
+                        if (username.isBlank() && contactMethod == "email" && suggestionBase.length >= 3) {
+                            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(listOf(suggestionBase, "${suggestionBase}_${(identifier.hashCode() and 0x3ff) % 90 + 10}", "${suggestionBase}.${(identifier.hashCode() and 0xfff) % 900 + 100}")) { suggestion ->
+                                    AssistChip(onClick = { username = suggestion }, label = { Text(suggestion) })
+                                }
+                            }
+                        }
+                        SouqDateField(
+                            birthDate, { birthDate = it },
+                            uiText(language, "تاريخ الميلاد", "Birth date", "بەرواری لەدایکبوون"),
+                            Modifier.fillMaxWidth(),
+                            supportingText = (runCatching { java.time.Period.between(java.time.LocalDate.parse(birthDate), java.time.LocalDate.now()).years }.getOrNull()?.let { uiText(language, "العمر: $it سنة", "Age: $it", "تەمەن: $it ساڵ") } ?: uiText(language, "يجب أن يكون عمرك 14 سنة على الأقل", "You must be at least 14 years old", "دەبێت لانیکەم ١٤ ساڵ بیت")),
+                            yearRange = 1920..(java.time.Year.now().value - 14),
+                            initialYearMillis = 946684800000L
+                        )
+                        SouqPrimaryButton(
+                            label = uiText(language, "متابعة", "Continue", "بەردەوامبە"),
+                            onClick = {
+                                when {
+                                    !isValidRegistrationUsername(username) -> statusMessage = "اسم المستخدم يجب أن يكون بين 3 و32 حرفاً، ويسمح بالحروف والأرقام والنقطة والشرطة."
+                                    !isValidRegistrationBirthDate(birthDate) -> statusMessage = "أدخل تاريخاً صحيحاً، ويجب أن يكون عمرك 14 سنة على الأقل."
+                                    else -> { stage = 2; statusMessage = "" }
+                                }
+                            },
+                            enabled = username.isNotBlank() && birthDate.isNotBlank(),
+                            icon = Icons.AutoMirrored.Filled.ArrowForward
+                        )
+                        SouqGhostButton(
+                            label = uiText(language, "رجوع", "Back", "گەڕانەوە"),
+                            onClick = { stage = 0; statusMessage = "" },
+                            icon = Icons.AutoMirrored.Filled.ArrowBack
+                        )
+                    } else {
+                        SouqTextField(
+                            value = password,
+                            onValueChange = { password = it },
+                            label = uiText(language, "كلمة المرور", "Password", "وشەی نهێنی"),
+                            leadingIcon = Icons.Default.Lock,
+                            isPassword = true,
+                            passwordVisible = passwordVisible,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Next,
+                            trailing = {
+                                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                    Icon(
+                                        if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = uiText(language, "إظهار أو إخفاء كلمة المرور", "Show or hide password", "پیشاندان یان شاردنەوەی وشەی نهێنی"),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        )
+                        val strength = passwordStrength(password)
+                        SouqPasswordMeter(
+                            score = strength,
+                            caption = if (password.isEmpty()) "" else when {
+                                strength <= 1 -> uiText(language, "قوة كلمة المرور: ضعيفة", "Password strength: weak", "هێزی وشەی نهێنی: لاواز")
+                                strength == 2 -> uiText(language, "قوة كلمة المرور: متوسطة", "Password strength: fair", "هێزی وشەی نهێنی: مامناوەند")
+                                strength == 3 -> uiText(language, "قوة كلمة المرور: جيدة", "Password strength: good", "هێزی وشەی نهێنی: باش")
+                                else -> uiText(language, "قوة كلمة المرور: قوية", "Password strength: strong", "هێزی وشەی نهێنی: بەهێز")
+                            }
+                        )
+                        val rules = listOf(
+                            uiText(language, "12 حرفاً على الأقل (إلزامي)", "At least 12 characters (required)", "لانیکەم ١٢ پیت (پێویستە)") to (password.length >= 12),
+                            uiText(language, "حروف كبيرة وصغيرة", "Upper and lower case letters", "پیتی گەورە و بچووک") to (password.any { it.isUpperCase() } && password.any { it.isLowerCase() }),
+                            uiText(language, "رقم واحد على الأقل", "At least one number", "لانیکەم یەک ژمارە") to password.any { it.isDigit() },
+                            uiText(language, "رمز خاص مثل ! أو @", "A special character like ! or @", "هێمایەکی تایبەت وەک ! یان @") to password.any { !it.isLetterOrDigit() }
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            rules.forEach { (ruleText, ruleOk) ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Icon(
+                                        if (ruleOk) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null,
+                                        Modifier.size(17.dp),
+                                        tint = if (ruleOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        ruleText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (ruleOk) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                        SouqTextField(
+                            value = confirmPassword,
+                            onValueChange = { confirmPassword = it },
+                            label = uiText(language, "تأكيد كلمة المرور", "Confirm password", "دووپاتکردنەوەی وشەی نهێنی"),
+                            leadingIcon = Icons.Default.Lock,
+                            isPassword = true,
+                            passwordVisible = passwordVisible,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                            onDone = { if (password.isNotEmpty() && password == confirmPassword) doRegister() },
+                            state = if (confirmPassword.isEmpty()) null else confirmPassword == password,
+                            supportingText = if (confirmPassword.isNotEmpty() && confirmPassword != password) uiText(language, "كلمتا المرور غير متطابقتين", "Passwords do not match", "وشەکان وەک یەک نین") else null
+                        )
+                        Text(
+                            uiText(language, "بإنشاء الحساب فأنت توافق على شروط الاستخدام وسياسة الخصوصية.", "By creating an account you agree to the Terms of Use and Privacy Policy.", "بە دروستکردنی هەژمار ڕازیت بە مەرجەکانی بەکارهێنان و سیاسەتی تایبەتمەندیمان."),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        SouqPrimaryButton(
+                            label = uiText(language, "إنشاء الحساب", "Create account", "هەژمار دروست بکە"),
+                            onClick = { doRegister() },
+                            enabled = password.isNotEmpty() && password == confirmPassword,
+                            loading = loading,
+                            icon = Icons.Default.HowToReg
+                        )
+                        SouqGhostButton(
+                            label = uiText(language, "رجوع", "Back", "گەڕانەوە"),
+                            onClick = { stage = 1; statusMessage = "" },
+                            icon = Icons.AutoMirrored.Filled.ArrowBack
+                        )
+                    }
+
+                    SouqStatusStrip(
+                        message = statusMessage,
+                        success = statusMessage.startsWith("تم"),
+                        modifier = Modifier.animateContentSize()
                     )
-                    TextButton(onClick = { onNavigate(Screen.FORGOT_PASSWORD) }, modifier = Modifier.align(Alignment.End)) { Text(if (language == "en") "Forgot password?" else "نسيت كلمة المرور؟", color = MaterialTheme.colorScheme.secondary) }
-                    Button(enabled = !loading, onClick = {
-                        if (identifier.isBlank() || password.isBlank()) statusMessage = if (language == "en") "Enter your login details." else "أدخل بيانات تسجيل الدخول."
-                        else scope.launch {
-                            loading = true
-                            val result = withContext(Dispatchers.IO) { ApiClient.login(context, identifier.trim(), password) }
-                            loading = false
-                            statusMessage = if (result.ok) "تم تسجيل الدخول بنجاح." else "تعذر تسجيل الدخول: ${authApiErrorMessage(result.status, result.body, language)}"
-                            if (result.ok) {
-                                val mustChange = try { JSONObject(result.body).optBoolean("must_change_password", false) } catch (_: Exception) { false }
-                                onNavigate(if (mustChange) Screen.PASSWORD_CHANGE else Screen.HOME)
-                            }
-                        }
-                    }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)) { Text(if (loading) "جارٍ الاتصال…" else if (language == "en") "Sign in" else "تسجيل الدخول", fontWeight = FontWeight.Bold) }
-                    TextButton(onClick = { apiUrl = ApiClient.baseUrl(context); apiConnectionMessage = ""; showApiSettings = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (language == "en") "Configure / test server connection" else "إعداد اتصال الخادم أو اختباره", color = MaterialTheme.colorScheme.secondary)
-                    }
-                } else if (stage == 0) {
-                    Text(if (language == "en") "Choose how we can reach you" else "اختر طريقة التسجيل", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = contactMethod == "email", onClick = { contactMethod = "email"; identifier = "" }, label = { Text("البريد الإلكتروني") }, leadingIcon = { Icon(Icons.Default.Email, null) })
-                        FilterChip(selected = contactMethod == "phone", onClick = { contactMethod = "phone"; identifier = "" }, label = { Text("رقم الهاتف") }, leadingIcon = { Icon(Icons.Default.Phone, null) })
-                    }
-                    if (contactMethod == "phone") {
-                        Box {
-                            OutlinedButton(onClick = { countryMenu = true }, modifier = Modifier.fillMaxWidth()) { Text("رمز الدولة: $countryCode  ▾") }
-                            DropdownMenu(expanded = countryMenu, onDismissRequest = { countryMenu = false }) {
-                                countries.forEach { (code, country) -> DropdownMenuItem(text = { Text("$country  $code") }, onClick = { countryCode = code; countryMenu = false }) }
-                            }
-                        }
-                    }
-                    OutlinedTextField(identifier, { identifier = it }, label = { Text(if (contactMethod == "email") "البريد الإلكتروني" else "رقم الهاتف") }, leadingIcon = { Icon(if (contactMethod == "email") Icons.Default.Email else Icons.Default.Phone, null) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
-                    Button(enabled = identifier.isNotBlank() && !loading, onClick = {
-                        val valid = if (contactMethod == "email") isValidRegistrationEmail(identifier)
-                            else isValidRegistrationPhone(normalizedIdentifier)
-                        if (!valid) statusMessage = if (contactMethod == "email")
-                            "أدخل بريداً إلكترونياً صالحاً." else "أدخل رقم هاتف صحيحاً مع رمز الدولة."
-                        else { statusMessage = ""; stage = 1 }
-                    }, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("متابعة") }
-                } else if (stage == 1) {
-                    Text("بيانات الحساب", fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(username, { username = it.filter { c -> c.isLetterOrDigit() || c == '_' || c == '.' || c == '-' }.take(32) }, label = { Text("اسم المستخدم") }, leadingIcon = { Icon(Icons.Default.PersonOutline, null) }, supportingText = { Text("3–32 حرفاً أو رقماً، ويسمح بالنقطة والشرطة والشرطة السفلية") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
-                    OutlinedTextField(birthDate, { birthDate = it.filter { c -> c.isDigit() || c == '-' }.take(10) }, label = { Text("تاريخ الميلاد (YYYY-MM-DD)") }, supportingText = { Text("يجب أن يكون عمرك 14 سنة على الأقل") }, leadingIcon = { Icon(Icons.Default.CalendarMonth, null) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp))
-                    Button(enabled = username.isNotBlank() && birthDate.isNotBlank() && !loading, onClick = {
-                        when {
-                            !isValidRegistrationUsername(username) -> statusMessage = "اسم المستخدم يجب أن يكون بين 3 و32 حرفاً، ويسمح بالحروف والأرقام والنقطة والشرطة."
-                            !isValidRegistrationBirthDate(birthDate) -> statusMessage = "أدخل تاريخاً صحيحاً، ويجب أن يكون عمرك 14 سنة على الأقل."
-                            else -> { stage = 2; statusMessage = "" }
-                        }
-                    }, modifier = Modifier.fillMaxWidth().height(50.dp), shape = RoundedCornerShape(14.dp)) { Text("متابعة") }
-                } else {
-                    Text("أنشئ كلمة مرور قوية", fontWeight = FontWeight.SemiBold)
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("كلمة المرور") },
-                        leadingIcon = { Icon(Icons.Default.Lock, null) },
-                        trailingIcon = {
-                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                                Icon(if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility, contentDescription = "إظهار أو إخفاء كلمة المرور")
-                            }
-                        },
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp)
-                    )
-                    Button(enabled = !loading && password.isNotEmpty(), onClick = {
-                        if (!isValidRegistrationPassword(password)) statusMessage = "كلمة المرور يجب أن تكون 12–128 بايتاً، وفق متطلبات الأمان."
-                        else scope.launch {
-                            loading = true
-                            val result = withContext(Dispatchers.IO) { ApiClient.register(context, username.trim(), normalizedIdentifier, password, birthDate.trim()) }
-                            loading = false
-                            statusMessage = if (result.ok) "تم إنشاء الحساب. أدخل رمز التحقق المرسل إليك." else "تعذر إنشاء الحساب: ${authApiErrorMessage(result.status, result.body, language)}"
-                            if (result.ok) try { val response = JSONObject(result.body); challengeId = response.optString("challenge_id"); otpCode = response.optString("development_otp") } catch (_: Exception) { challengeId = "" }
-                        }
-                    }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(14.dp)) { Text(if (loading) "جارٍ إنشاء الحساب…" else "إنشاء الحساب", fontWeight = FontWeight.Bold) }
                 }
-                if (statusMessage.isNotBlank()) Text(statusMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                if (challengeId.isNotBlank()) {
-                    OutlinedTextField(otpCode, { otpCode = it.filter(Char::isDigit).take(6) }, label = { Text("رمز التحقق") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
-                    Button(enabled = otpCode.length == 6 && !loading, onClick = {
-                        scope.launch {
-                            loading = true
-                            val purpose = if (contactMethod == "email") "verify_email" else "verify_phone"
-                            val verified = withContext(Dispatchers.IO) { ApiClient.verifyOtp(context, challengeId, purpose, otpCode) }
-                            loading = false
-                            statusMessage = if (verified.ok) "تم توثيق الحساب. يمكنك تسجيل الدخول الآن." else "فشل التحقق: ${authApiErrorMessage(verified.status, verified.body, language)}"
-                            if (verified.ok) { challengeId = ""; otpCode = ""; onNavigate(Screen.LOGIN) }
-                        }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("تأكيد الرمز") }
+            }
+            SouqTrustRow(
+                items = listOf(
+                    uiText(language, "تشفير كامل", "Encrypted", "کۆدکراو"),
+                    uiText(language, "بائعون موثوقون", "Verified sellers", "فرۆشیاری متمانەپێکراو"),
+                    uiText(language, "دعم 24/7", "24/7 support", "پشتگیری ٢٤/٧")
+                )
+            )
+            if (isLogin) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .clickable { onNavigate(Screen.APPEAL) }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), circle), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Security, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    }
+                    Text(
+                        uiText(language, "حسابي معلّق؟ قدّم طعناً أمنياً", "Account suspended? File a security appeal", "هەژمارەکەم ڕاگیراوە؟ سکاڵای ئاسایشی بنێرە"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("ar" to "العربية", "en" to "English", "ku" to "کوردی").forEach { (code, label) ->
+                    Box(
+                        Modifier.clip(RoundedCornerShape(50))
+                            .background(if (language == code) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+                            .clickable { onLanguage(code) }.padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            label,
+                            color = if (language == code) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
-        if (showApiSettings) {
-            AlertDialog(
-                onDismissRequest = { if (!loading) showApiSettings = false },
-                title = { Text(if (language == "en") "Server connection" else "اتصال الخادم") },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(if (language == "en") "Enter the deployed API origin (HTTPS). For local Android Emulator testing use http://10.0.2.2:8080." else "أدخل عنوان API المنشور (HTTPS). لاختبار محاكي Android المحلي استخدم http://10.0.2.2:8080.")
-                        OutlinedTextField(
-                            value = apiUrl,
-                            onValueChange = { apiUrl = it },
-                            label = { Text("API Base URL") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        if (apiConnectionMessage.isNotBlank()) Text(apiConnectionMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
-                    }
-                },
-                confirmButton = {
-                    TextButton(enabled = !loading, onClick = {
-                        if (!ApiClient.saveBaseUrl(context, apiUrl)) {
-                            apiConnectionMessage = if (language == "en") "Use a valid HTTPS URL, or the local emulator/loopback address." else "استخدم رابط HTTPS صالحاً أو عنوان المحاكي/الاتصال المحلي المسموح." 
-                        } else {
-                            scope.launch {
-                                loading = true
-                                val result = withContext(Dispatchers.IO) { ApiClient.checkApiHealth(context) }
-                                loading = false
-                                apiConnectionMessage = if (result.ok) {
-                                    showApiSettings = false
-                                    if (language == "en") "Server connection successful." else "تم الاتصال بالخادم بنجاح."
-                                } else "تعذر الاتصال: ${authApiErrorMessage(result.status, result.body, language)}"
-                            }
+    }
+    if (showApiSettings) {
+        AlertDialog(
+            onDismissRequest = { if (!loading) showApiSettings = false },
+            title = { Text(uiText(language, "اتصال الخادم", "Server connection", "پەیوەندی سێرڤەر")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        uiText(
+                            language,
+                            "أدخل عنوان API المنشور (HTTPS). لاختبار محاكي Android المحلي استخدم http://10.0.2.2:8080.",
+                            "Enter the deployed API origin (HTTPS). For local Android Emulator testing use http://10.0.2.2:8080.",
+                            "ناونیشانی API بنووسە (HTTPS). بۆ تاقیکردنەوەی ئیمۆلەیتەر http://10.0.2.2:8080 بەکاربهێنە."
+                        ),
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    SouqTextField(value = apiUrl, onValueChange = { apiUrl = it }, label = "API Base URL", keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri)
+                    if (apiConnectionMessage.isNotBlank()) Text(apiConnectionMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !loading, onClick = {
+                    if (!ApiClient.saveBaseUrl(context, apiUrl)) {
+                        apiConnectionMessage = uiText(language, "استخدم رابط HTTPS صالحاً أو عنوان المحاكي/الاتصال المحلي المسموح.", "Use a valid HTTPS URL, or the local emulator/loopback address.", "بەستەرێکی HTTPS یان ناونیشانی ئیمۆلەیتەر بەکاربهێنە.")
+                    } else {
+                        scope.launch {
+                            loading = true
+                            val result = withContext(Dispatchers.IO) { ApiClient.checkApiHealth(context) }
+                            loading = false
+                            apiConnectionMessage = if (result.ok) {
+                                showApiSettings = false
+                                uiText(language, "تم الاتصال بالخادم بنجاح.", "Server connection successful.", "پەیوەندی سێرڤەر سەرکەوتوو بوو.")
+                            } else "تعذر الاتصال: ${authApiErrorMessage(result.status, result.body, language)}"
                         }
-                    }) { Text(if (loading) "جارٍ الاختبار…" else if (language == "en") "Save & test" else "حفظ واختبار") }
-                },
-                dismissButton = { TextButton(onClick = { showApiSettings = false }) { Text(if (language == "en") "Cancel" else "إلغاء") } }
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        TextButton(onClick = { passwordVisible = false; onNavigate(if (isLogin) Screen.REGISTER else Screen.LOGIN) }) {
-            Text(if (isLogin) "إنشاء حساب جديد" else "لديك حساب بالفعل؟ تسجيل الدخول", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-        }
-        if (isLogin) TextButton(onClick = { onNavigate(Screen.APPEAL) }) { Text("حسابي معلّق؟ قدّم طعناً أمنياً", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { onLanguage("ar") }) { Text("العربية") }
-            TextButton(onClick = { onLanguage("en") }) { Text("English") }
-            TextButton(onClick = { onLanguage("ku") }) { Text("کوردی") }
-        }
+                    }
+                }) { Text(if (loading) uiText(language, "جارٍ الاختبار…", "Testing…", "تاقیکردنەوە…") else uiText(language, "حفظ واختبار", "Save & test", "پاشەکەوت و تاقیکردنەوە")) }
+            },
+            dismissButton = { TextButton(onClick = { showApiSettings = false }) { Text(uiText(language, "إلغاء", "Cancel", "هەڵوەشاندنەوە")) } }
+        )
     }
 }
 
@@ -1193,10 +1848,12 @@ private fun ForgotPasswordScreen(language: String, onBack: () -> Unit) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -> Unit, onLanguage: (String) -> Unit, darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
+private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -> Unit, onBack: () -> Unit, onLogout: () -> Unit, onLanguage: (String) -> Unit, darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
     val tabs = listOf(Screen.HOME, Screen.STORES, Screen.REELS, Screen.CHATS, Screen.PROFILE)
     var isMerchant by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var tabResetKey by remember { mutableStateOf(0) }
+    var logoutConfirm by remember { mutableStateOf(false) }
     var notificationsOpen by remember { mutableStateOf(false) }
     var profileLoaded by remember { mutableStateOf(false) }
     val roleContext = LocalContext.current
@@ -1212,53 +1869,24 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
         }
     }
     Scaffold(bottomBar = {
-        NavigationBar(
-            containerColor = MaterialTheme.colorScheme.surface,
-            contentColor = MaterialTheme.colorScheme.primary,
-            tonalElevation = 2.dp,
-            windowInsets = NavigationBarDefaults.windowInsets
-        ) { tabs.forEach { item ->
-            val label = when (language) { "en" -> item.labelEn; "ku" -> item.labelKu; else -> item.labelAr }
-            val selected = screen == item
-            val iconScale by animateFloatAsState(
-                targetValue = if (selected) 1.10f else 1.0f,
-                animationSpec = spring(dampingRatio = 0.58f, stiffness = 360f),
-                label = "navigation-icon-scale-${item.name}"
+        SouqBottomBar(tabs.map { item ->
+            SouqNavItem(
+                label = when (language) { "en" -> item.labelEn; "ku" -> item.labelKu; else -> item.labelAr },
+                icon = souqIconFor(item),
+                selected = screen == item,
+                onClick = { if (screen != item) onNavigate(item) else tabResetKey++ }
             )
-            val iconRotation by animateFloatAsState(
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.68f, stiffness = 500f),
-                label = "navigation-icon-rotation-${item.name}"
-            )
-            val iconTint by androidx.compose.animation.animateColorAsState(
-                targetValue = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                animationSpec = androidx.compose.animation.core.tween(220),
-                label = "navigation-icon-tint-${item.name}"
-            )
-            NavigationBarItem(
-                selected = selected,
-                onClick = { if (!selected) onNavigate(item) },
-                icon = {
-                    Icon(
-                        iconFor(item),
-                        contentDescription = label,
-                        modifier = Modifier.graphicsLayer { scaleX = iconScale; scaleY = iconScale; rotationZ = iconRotation },
-                        tint = iconTint
-                    )
-                },
-                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) },
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            )
-        } }
+        })
     }) { padding ->
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
+        var lastBackPress by remember { mutableStateOf(0L) }
+        BackHandler(enabled = screen != Screen.HOME) { onBack() }
+        BackHandler(enabled = screen == Screen.HOME) {
+            val now = System.currentTimeMillis()
+            if (now - lastBackPress < 2000L) (context as? android.app.Activity)?.finish()
+            else { lastBackPress = now; android.widget.Toast.makeText(context, uiText(language, "اضغط مرة أخرى للخروج", "Press back again to exit", "جارێکی تر دابگرە بۆ دەرچوون"), android.widget.Toast.LENGTH_SHORT).show() }
+        }
         var apiMessage by remember { mutableStateOf("") }
         var chatList by remember { mutableStateOf(JSONArray()) }
         var chatMessages by remember { mutableStateOf(JSONArray()) }
@@ -1267,7 +1895,7 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
         var notificationStatus by remember { mutableStateOf("") }
         var notificationsRefreshing by remember { mutableStateOf(false) }
         val notificationRefreshMutex = remember { Mutex() }
-        val notificationsMarkingIds = remember { mutableStateSetOf<String>() }
+        val notificationsMarkingIds = remember { StateStringSet() }
         suspend fun refreshNotifications(showFailure: Boolean = false) {
             // Serialize refreshes instead of dropping a trigger while another request is in flight.
             notificationRefreshMutex.withLock {
@@ -1434,17 +2062,20 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
         }
         LaunchedEffect(screen, selectedConversationId, chatTargetUserId) {
             if (screen == Screen.CHATS) {
+                // Capture the conversation id once: the state can be cleared while a
+                // request is in flight, and a bare `!!` would crash in that window.
+                val conversationId = selectedConversationId
                 val result = withContext(Dispatchers.IO) {
-                    if (selectedConversationId == null) ApiClient.conversations(context) else ApiClient.messages(context, selectedConversationId!!)
+                    if (conversationId == null) ApiClient.conversations(context) else ApiClient.messages(context, conversationId)
                 }
                 apiMessage = if (result.ok) "متصل بالخادم" else "تعذر الاتصال (${result.status}): ${result.body}"
-                if (result.ok) try { if (selectedConversationId == null) chatList = JSONArray(result.body) else chatMessages = JSONArray(result.body) } catch (_: Exception) { apiMessage = "استجابة المحادثات غير صالحة" }
-                if (selectedConversationId != null) {
-                    val presence = withContext(Dispatchers.IO) { ApiClient.chatPresence(context, selectedConversationId!!) }
+                if (result.ok) try { if (conversationId == null) chatList = JSONArray(result.body) else chatMessages = JSONArray(result.body) } catch (_: Exception) { apiMessage = "استجابة المحادثات غير صالحة" }
+                if (conversationId != null) {
+                    val presence = withContext(Dispatchers.IO) { ApiClient.chatPresence(context, conversationId) }
                     if (presence.ok) try { chatPresence = JSONArray(presence.body) } catch (_: Exception) { chatPresence = JSONArray() }
                     val target = chatTargetUserId
                     if (target != null) {
-                        val blockStatus = withContext(Dispatchers.IO) { ApiClient.chatBlockStatus(context, selectedConversationId!!, target) }
+                        val blockStatus = withContext(Dispatchers.IO) { ApiClient.chatBlockStatus(context, conversationId, target) }
                         if (blockStatus.ok) try { chatUserBlocked = JSONObject(blockStatus.body).optBoolean("blocked") } catch (_: Exception) { }
                     }
                 }
@@ -1468,9 +2099,13 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
                                 }
                             } catch (_: Exception) { }
                             val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }
-                            if (refreshed.ok) chatMessages = JSONArray(refreshed.body)
+                            if (refreshed.ok) {
+                                try { chatMessages = JSONArray(refreshed.body) } catch (_: Exception) { /* keep previous data */ }
+                            }
                             val presence = withContext(Dispatchers.IO) { ApiClient.chatPresence(context, conversationId) }
-                            if (presence.ok) chatPresence = JSONArray(presence.body)
+                            if (presence.ok) {
+                                try { chatPresence = JSONArray(presence.body) } catch (_: Exception) { /* keep previous data */ }
+                            }
                             refreshNotifications(showFailure = false)
                         }
                     }
@@ -1481,9 +2116,22 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
         Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp, vertical = 10.dp)) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(Modifier.fillMaxWidth().padding(bottom=4.dp), horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { menuExpanded = true }) {
-                        Icon(Icons.Default.Menu, contentDescription = uiText(language,"فتح القائمة الجانبية","Open side navigation","کردنەوەی لیستی لاوەکی"), modifier=Modifier.size(28.dp))
+                    if (screen != Screen.HOME && screen !in tabs) {
+                        Box(Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clickable { onBack() }, contentAlignment = Alignment.Center) {
+                            Icon(if (language != "en") Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.ArrowBack, contentDescription = uiText(language, "رجوع", "Back", "گەڕانەوە"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(Modifier.width(8.dp))
                     }
+                    IconButton(onClick = { menuExpanded = true }) {
+                        Icon(Icons.Default.Menu, contentDescription = uiText(language,"فتح القائمة الجانبية","Open side navigation","کردنەوەی لیستی لاوەکی"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                    }
+                    if (logoutConfirm) AlertDialog(
+                        onDismissRequest = { logoutConfirm = false }, shape = RoundedCornerShape(28.dp),
+                        title = { Text(uiText(language, "تسجيل الخروج", "Sign out", "چوونەدەرەوە")) },
+                        text = { Text(uiText(language, "هل تريد تسجيل الخروج من حسابك؟", "Do you want to sign out of your account?", "دەتەوێت لە هەژمارەکەت بچیتە دەرەوە؟")) },
+                        confirmButton = { TextButton(onClick = { logoutConfirm = false; onLogout() }) { Text(uiText(language, "خروج", "Sign out", "دەرچوون"), color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold) } },
+                        dismissButton = { TextButton(onClick = { logoutConfirm = false }) { Text(uiText(language, "إلغاء", "Cancel", "هەڵوەشاندنەوە")) } }
+                    )
                     if (menuExpanded) androidx.compose.ui.window.Dialog(onDismissRequest = { menuExpanded = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
                         val drawerIsRtl = language != "en"
                         CompositionLocalProvider(LocalLayoutDirection provides if (drawerIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
@@ -1492,45 +2140,68 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
                                 val drawerShape = RoundedCornerShape(topEnd=22.dp,bottomEnd=22.dp)
                                 Surface(Modifier.fillMaxHeight().fillMaxWidth(0.88f), shape=drawerShape, tonalElevation=8.dp) {
                                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                                            Text("GLOBAL SOUQ",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.ExtraBold,color=MaterialTheme.colorScheme.primary)
-                                            IconButton(onClick={menuExpanded=false}) { Icon(Icons.Default.Close,contentDescription=uiText(language,"إغلاق القائمة","Close menu","داخستنی لیست")) }
+                                        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(SouqPalette.PetrolDeep, SouqPalette.Petrol, SouqPalette.PetrolSoft)))) {
+                                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                Box(Modifier.size(46.dp).background(Color.White.copy(alpha = 0.14f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) { SouqBrandMark(Modifier.fillMaxSize().padding(8.dp)) }
+                                                Column(Modifier.weight(1f)) {
+                                                    Text("GLOBAL SOUQ", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                                                    Text(uiText(language, "تسوّق · تواصل · شارك", "Shop · Connect · Share", "بازرگانی · پەیوەندی · هاوبەشی"), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
+                                                }
+                                                IconButton(onClick = { menuExpanded = false }) { Icon(Icons.Default.Close, contentDescription = uiText(language,"إغلاق القائمة","Close menu","داخستنی لیست"), tint = Color.White) }
+                                            }
                                         }
-                                        HorizontalDivider(Modifier.padding(vertical=8.dp))
+                                        Spacer(Modifier.height(8.dp))
                                         @Composable fun menuEntry(label:String, icon: androidx.compose.ui.graphics.vector.ImageVector, destination:Screen) {
-                                            NavigationDrawerItem(label={Text(label)},selected=screen==destination,icon={Icon(icon,null)},onClick={menuExpanded=false;onNavigate(destination)},modifier=Modifier.fillMaxWidth())
+                                            NavigationDrawerItem(label={Text(label)},selected=screen==destination,icon={Icon(icon,null)},onClick={menuExpanded=false;onNavigate(destination)},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),colors=NavigationDrawerItemDefaults.colors(selectedContainerColor=MaterialTheme.colorScheme.primaryContainer,unselectedContainerColor=Color.Transparent))
                                         }
-                                        menuEntry(uiText(language,"الإعدادات","Settings","ڕێکخستنەکان"),Icons.Default.Settings,Screen.SETTINGS)
+                                        @Composable fun menuSection(text:String) { Text(text,Modifier.padding(start=12.dp,top=12.dp,bottom=2.dp),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.secondary) }
+                                        menuSection(uiText(language,"التسوّق","Shopping","کڕین"))
+                                        menuEntry(uiText(language,"طلباتي","My orders","داواکارییەکانم"),Icons.Default.ReceiptLong,Screen.ORDERS)
+                                        menuEntry(uiText(language,"سلة المشتريات","Shopping cart","سەبەتەی کڕین"),SouqIcons.Bag,Screen.CART)
+                                        menuEntry(uiText(language,"الخدمات الذكية","Smart services","خزمەتگوزارییە زیرەکەکان"),Icons.Default.AutoAwesome,Screen.COMMERCE_TOOLS)
+                                        menuEntry(uiText(language,"الصيانة والمستعمل والمزادات","Repair, used & auctions","چاککردنەوە و بەکارهاتوو و مزاد"),Icons.Default.Build,Screen.ADVANCED_SERVICES)
+                                        menuSection(uiText(language,"المجتمع","Community","کۆمەڵگا"))
                                         menuEntry(uiText(language,"خلاصة المتابَعين","Following feed","خۆراکی شوێنکەوتووان"),Icons.Default.People,Screen.FOLLOWING)
                                         menuEntry(uiText(language,"الاستكشاف والمقترحات","Discover & suggestions","دۆزینەوە و پێشنیارەکان"),Icons.Default.Explore,Screen.SOCIAL_STUDIO)
                                         menuEntry(uiText(language,"المجتمع","Community","کۆمەڵگا"),Icons.Default.Groups,Screen.SOCIAL)
-                                        menuEntry(uiText(language,"الخدمات الذكية","Smart services","خزمەتگوزارییە زیرەکەکان"),Icons.Default.AutoAwesome,Screen.COMMERCE_TOOLS)
-                                        menuEntry(uiText(language,"الصيانة والمستعمل والمزادات","Repair, used & auctions","چاککردنەوە و بەکارهاتوو و مزاد"),Icons.Default.Build,Screen.ADVANCED_SERVICES)
-                                        menuEntry(uiText(language,"طلباتي","My orders","داواکارییەکانم"),Icons.Default.ReceiptLong,Screen.ORDERS)
-                                        menuEntry(uiText(language,"سلة المشتريات","Shopping cart","سەبەتەی کڕین"),Icons.Default.ShoppingCart,Screen.CART)
-                                        menuEntry(uiText(language,"ملفي الشخصي","My profile","پرۆفایلەکەم"),Icons.Default.Person,Screen.PROFILE)
-                                        HorizontalDivider(Modifier.padding(vertical=8.dp))
-                                        menuEntry(uiText(language,"التسجيل التجاري وإدارة المتجر","Merchant registration & studio","تۆمارکردنی بازرگانی و بەڕێوەبردنی فرۆشگا"),Icons.Default.Store,Screen.MERCHANT_STUDIO)
+                                        menuSection(uiText(language,"حسابي","My account","هەژمارەکەم"))
+                                        menuEntry(uiText(language,"ملفي الشخصي","My profile","پرۆفایلەکەم"),SouqIcons.Profile,Screen.PROFILE)
+                                        menuEntry(uiText(language,"الإعدادات","Settings","ڕێکخستنەکان"),Icons.Default.Settings,Screen.SETTINGS)
+                                        menuEntry(if (isMerchant) uiText(language,"إدارة المتجر","Store management","بەڕێوەبردنی فرۆشگا") else uiText(language,"افتح متجرك على GLOBAL SOUQ","Open your store","فرۆشگای خۆت بکەرەوە"),SouqIcons.Store,Screen.MERCHANT_STUDIO)
                                         if(isMerchant) menuEntry(uiText(language,"قسم الصيانة","Repair center","بەشی چاککردنەوە"),Icons.Default.Build,Screen.REPAIR_PARTS)
+                                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                                        NavigationDrawerItem(
+                                            label = { Text(uiText(language, "تسجيل الخروج", "Sign out", "چوونەدەرەوە"), color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold) },
+                                            selected = false,
+                                            icon = { Icon(Icons.AutoMirrored.Filled.Logout, null, tint = MaterialTheme.colorScheme.tertiary) },
+                                            onClick = { menuExpanded = false; logoutConfirm = true },
+                                            modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)
+                                        )
+                                        Text("GLOBAL SOUQ v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp, top = 8.dp))
                                     }
                                 }
                             }
                         }
                     }
-                    IconButton(onClick = { notificationsOpen = true }) {
-                        Box {
-                            Icon(Icons.Default.Notifications, contentDescription = uiText(language,"الإشعارات","Notifications","ئاگادارکردنەوەکان"), modifier=Modifier.size(25.dp))
-                            if(unreadNotificationCount>0) Text(if(unreadNotificationCount>99) "99+" else unreadNotificationCount.toString(), modifier=Modifier.align(Alignment.TopEnd).background(Color(0xFFD9435A),RoundedCornerShape(50.dp)).padding(horizontal=4.dp, vertical=1.dp), color=Color.White, fontSize=9.sp, fontWeight=FontWeight.Bold)
+                    Spacer(Modifier.width(2.dp))
+                    Box {
+                        IconButton(onClick = { notificationsOpen = true }) {
+                            Icon(Icons.Default.Notifications, contentDescription = uiText(language,"الإشعارات","Notifications","ئاگادارکردنەوەکان"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
                         }
+                        if (unreadNotificationCount > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = 2.dp)) { SouqBadge(unreadNotificationCount) }
                     }
                     Spacer(Modifier.weight(1f))
-                    Column(horizontalAlignment=Alignment.End) {
-                        Text("GLOBAL SOUQ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color=MaterialTheme.colorScheme.primary)
-                        Text(if(language=="en") "Shop · Connect · Share" else if(language=="ku") "بازرگانی · پەیوەندی · هاوبەشی" else "تسوّق · تواصل · شارك", style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("GLOBAL SOUQ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                            Text(if(language=="en") "Shop · Connect · Share" else if(language=="ku") "بازرگانی · پەیوەندی · هاوبەشی" else "تسوّق · تواصل · شارك", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { SouqBrandMark(Modifier.fillMaxSize().padding(7.dp)) }
                     }
                 }
             }
             if (chatReportDialogOpen) AlertDialog(
+                shape = RoundedCornerShape(28.dp),
                 onDismissRequest={chatReportDialogOpen=false},
                 title={Text("الإبلاغ عن الرسالة")},
                 text={ Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -1542,7 +2213,7 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
                 confirmButton={TextButton(onClick={scope.launch { val conversationId=selectedConversationId; if(conversationId==null){chatReportDialogOpen=false;return@launch}; val result=withContext(Dispatchers.IO){ApiClient.reportChatMessage(context,conversationId,chatReportMessageId,chatReportReason,chatReportDescription)};chatReportDialogOpen=false;apiMessage=if(result.ok) "تم إرسال البلاغ إلى فريق المراجعة." else "تعذر إرسال البلاغ: ${result.body}" }}){Text("إرسال البلاغ")}},
                 dismissButton={TextButton(onClick={chatReportDialogOpen=false}){Text("إلغاء")}}
             )
-            if (notificationsOpen) AlertDialog(onDismissRequest = { notificationsOpen = false }, title = {
+            if (notificationsOpen) AlertDialog(onDismissRequest = { notificationsOpen = false }, shape = RoundedCornerShape(28.dp), title = {
                 Row(verticalAlignment=Alignment.CenterVertically) { Icon(Icons.Default.Notifications,null,tint=MaterialTheme.colorScheme.primary); Spacer(Modifier.width(8.dp)); Column(Modifier.weight(1f)) { Text(uiText(language,"النشاط والإشعارات","Activity & notifications","چالاکی و ئاگادارکردنەوەکان"),fontWeight=FontWeight.Bold); Text(uiText(language,"$unreadNotificationCount غير مقروء","$unreadNotificationCount unread","$unreadNotificationCount نەخوێندراوە"),style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }; TextButton(enabled=!notificationsRefreshing,onClick={scope.launch { refreshNotifications(showFailure=true) }}) { if (notificationsRefreshing) CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp) else Icon(Icons.Default.Refresh,null); Spacer(Modifier.width(4.dp)); Text(uiText(language,"تحديث","Refresh","نوێکردنەوە")) } }
             }, text = {
                 Column(Modifier.heightIn(max=460.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(9.dp)) {
@@ -1577,9 +2248,15 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
             }, confirmButton = { TextButton(onClick = { notificationsOpen = false }) { Text(uiText(language,"إغلاق","Close","داخستن")) } })
             Spacer(Modifier.height(12.dp))
             val title = when (language) { "en" -> screen.labelEn; "ku" -> screen.labelKu; else -> screen.labelAr }
-            if (screen != Screen.HOME) Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            if (screen != Screen.HOME) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable { onBack() }, contentAlignment = Alignment.Center) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = uiText(language, "رجوع", "Back", "گەڕانەوە"), modifier = Modifier.size(22.dp))
+                }
+                Column { Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold); Spacer(Modifier.height(6.dp)); Box(Modifier.width(40.dp).height(4.dp).background(SouqPalette.Copper, RoundedCornerShape(4.dp))) }
+            }
             Spacer(Modifier.height(8.dp))
             val isRtlLayout = LocalLayoutDirection.current == LayoutDirection.Rtl
+            androidx.compose.runtime.key(tabResetKey) {
             AnimatedContent(
                 targetState = screen,
                 transitionSpec = {
@@ -1598,26 +2275,108 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
                 Screen.SEARCH -> SmartSearchExperience(language)
                 Screen.COMMERCE_TOOLS -> CommerceToolsScreen(language, onNavigate)
                 Screen.STORES -> StoreDirectoryScreen(language, onNavigate)
-                Screen.CART -> CartCheckoutScreen(language)
+                Screen.CART -> CartCheckoutScreen(language, onNavigate)
                 Screen.PRODUCTS -> SmartSearchExperience(language)
                 Screen.CHATS -> {
-                    Text("دردشة المستخدم والتاجر", style = MaterialTheme.typography.titleMedium)
-                    Text(apiMessage, style = MaterialTheme.typography.bodySmall)
+                    BackHandler(enabled = selectedConversationId != null) { selectedConversationId = null; chatMessages = JSONArray(); chatPresence = JSONArray(); chatTargetUserId = null }
+                    SouqSectionHeader("المحادثات", "تواصل مباشرة مع التجار والمشترين")
+                    if (apiMessage.isNotBlank()) Text(apiMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     val unreadChatNotifications = (0 until chatNotifications.length()).mapNotNull { chatNotifications.optJSONObject(it) }.filter { it.optString("type") in setOf("new_message", "direct_message", "group_message") && (it.optString("read_at").isBlank() || it.optString("read_at") == "null") }
                     if (unreadChatNotifications.isNotEmpty()) {
-                        Text("إشعارات رسائل جديدة: ${unreadChatNotifications.size}", style = MaterialTheme.typography.labelMedium)
-                        unreadChatNotifications.take(3).forEach { notification ->
-                            TextButton(onClick = { scope.launch { markNotificationReadSafely(notification) } }) {
-                                Text("${notification.optString("title")}: ${notification.optString("body")}")
-                            }
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.primaryContainer)
+                                .clickable { unreadChatNotifications.take(3).forEach { n -> scope.launch { markNotificationReadSafely(n) } } }.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(SouqIcons.Chat, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(uiText(language, "لديك ${unreadChatNotifications.size} رسائل جديدة — اضغط لتحديدها كمقروءة", "You have ${unreadChatNotifications.size} new messages — tap to mark as read", "${unreadChatNotifications.size} نامەی نوێت هەیە — بکلیک بکە بۆ دیاریکردن وەک خوێندراوە"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
                     if (selectedConversationId != null) {
-                        val onlineCount = (0 until chatPresence.length()).count { chatPresence.optJSONObject(it)?.optBoolean("is_online") == true }
-                        val lastSeen = (0 until chatPresence.length()).mapNotNull { chatPresence.optJSONObject(it) }.filter { !it.optBoolean("is_online") }.map { it.optString("last_seen_at") }.filter { it.isNotBlank() && it != "null" }.maxOrNull().orEmpty()
-                        Text("متصل الآن: $onlineCount  •  آخر ظهور: ${if (lastSeen.isBlank()) "غير متاح" else lastSeen}  •  $typingStatus", style = MaterialTheme.typography.labelSmall)
+                        val presenceItems = (0 until chatPresence.length()).mapNotNull { chatPresence.optJSONObject(it) }
+                        val onlineCount = presenceItems.count { it.optBoolean("is_online") }
+                        val lastSeenRaw = presenceItems.filter { !it.optBoolean("is_online") }.map { it.optString("last_seen_at") }.firstOrNull { it.isNotBlank() && it != "null" }.orEmpty()
+                        val activeChat = (0 until chatList.length()).mapNotNull { chatList.optJSONObject(it) }.firstOrNull { it.optString("conversation_id") == selectedConversationId }
+                        val chatName = activeChat?.optString("store_name").orEmpty().ifBlank { uiText(language, "محادثة", "Chat", "گفتوگۆ") }
+                        var chatMenuOpen by remember { mutableStateOf(false) }
+                        val presenceText = when {
+                            typingStatus.isNotBlank() -> typingStatus
+                            onlineCount > 0 -> uiText(language, "متصل الآن", "Online", "ئێستا ئۆنلاینە")
+                            lastSeenRaw.isNotBlank() -> uiText(language, "آخر ظهور ", "Last seen ", "دوایین بینین ") + formatIso(lastSeenRaw, "yyyy-MM-dd HH:mm")
+                            else -> ""
+                        }
+                        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            IconButton(onClick = { selectedConversationId = null; chatMessages = JSONArray(); chatPresence = JSONArray(); chatTargetUserId = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = uiText(language, "رجوع", "Back", "گەڕانەوە")) }
+                            Box {
+                                SouqAvatarInitial(chatName, 44.dp)
+                                if (onlineCount > 0) Box(Modifier.align(Alignment.BottomEnd).size(14.dp).background(MaterialTheme.colorScheme.background, androidx.compose.foundation.shape.CircleShape).padding(2.dp).background(Color(0xFF2E7D32), androidx.compose.foundation.shape.CircleShape))
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(chatName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1)
+                                if (presenceText.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    if (onlineCount > 0 && typingStatus.isBlank()) Box(Modifier.size(7.dp).clip(RoundedCornerShape(50)).background(Color(0xFF2E7D32)))
+                                    Text(presenceText, style = MaterialTheme.typography.labelSmall, color = if (onlineCount > 0 || typingStatus.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = if (typingStatus.isNotBlank()) FontWeight.Bold else FontWeight.Normal)
+                                }
+                            }
+                            Box {
+                                IconButton(onClick = { chatMenuOpen = true }) { Icon(Icons.Default.MoreVert, contentDescription = uiText(language, "المزيد", "More", "زیاتر")) }
+                                DropdownMenu(expanded = chatMenuOpen, onDismissRequest = { chatMenuOpen = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (chatUserBlocked) uiText(language, "إلغاء الحظر", "Unblock", "لابردنی بلۆک") else uiText(language, "حظر الطرف الآخر", "Block the other person", "بلۆککردن")) },
+                                        enabled = chatTargetUserId != null,
+                                        onClick = {
+                                            chatMenuOpen = false
+                                            val conversationId = selectedConversationId ?: return@DropdownMenuItem
+                                            val target = chatTargetUserId ?: return@DropdownMenuItem
+                                            scope.launch {
+                                                val result = withContext(Dispatchers.IO) { ApiClient.blockChatUser(context, conversationId, target, !chatUserBlocked) }
+                                                if (result.ok) { chatUserBlocked = !chatUserBlocked; apiMessage = if (chatUserBlocked) "تم حظر الطرف الآخر" else "تم إلغاء الحظر" } else apiMessage = "تعذر تغيير حالة الحظر"
+                                            }
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (selectedConversationId == null) {
+                        if (chatList.length() == 0) {
+                            // حالة فارغة بمعاينة محادثة حقيقية بدل أيقونة جافة
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+                                Column(Modifier.fillMaxWidth(0.9f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                                        SouqAvatarInitial(uiText(language, "تاجر", "Seller", "فرۆشیار"), 34.dp)
+                                        Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                            Text(uiText(language, "مرحباً، هل المنتج متوفر؟", "Hi, is the product available?", "سڵاو، ئایا بەرهەم بەردەستە؟"), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth()) {
+                                        Spacer(Modifier.weight(1f))
+                                        Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)).background(SouqBrandGradient).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                            Text(uiText(language, "أهلاً! نعم متوفر، وصل حديثاً", "Hello! Yes, it just arrived", "بەڵێ، بەردەستە و نوێ گەیشتووە"), style = MaterialTheme.typography.bodySmall, color = Color.White)
+                                        }
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                                        SouqAvatarInitial(uiText(language, "تاجر", "Seller", "فرۆشیار"), 34.dp)
+                                        Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                            Text(uiText(language, "ممتاز، سأطلب الآن", "Great, I will order now", "باشە، ئێستا داوا دەکەم"), style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                                Text(uiText(language, "محادثات فورية مع التجار", "Instant chats with sellers", "گفتوگۆی خێرا لەگەڵ فرۆشیاران"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Text(uiText(language, "اسأل عن المنتج، تفاوض على السعر، واتفق على التوصيل… كل شيء من داخل التطبيق", "Ask about the product, negotiate, and agree on delivery — all inside the app", "پرسیار لە بەرهەم بکە، نرخ قسە بکە، و گەیاندن ڕێکبخە… هەمووی لە ناو ئەپەکە"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(
+                                        uiText(language, "رسائل صوتية", "Voice messages", "نامەی دەنگی"),
+                                        uiText(language, "مرفقات", "Attachments", "هاوپێچ"),
+                                        uiText(language, "ردود سريعة", "Quick replies", "وەڵامی خێرا")
+                                    ).forEach { chip ->
+                                        Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                            Text(chip, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(chatList.length()) { index ->
                                 val item = chatList.optJSONObject(index) ?: JSONObject()
@@ -1626,38 +2385,46 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
                                     val me = ApiClient.currentUserId()
                                     chatTargetUserId = if (me == item.optString("buyer_user_id")) item.optString("store_owner_user_id").takeIf { it.isNotBlank() } else item.optString("buyer_user_id").takeIf { it.isNotBlank() }
                                     chatUserBlocked = false
-                                }) {
-                                    Column(Modifier.padding(14.dp)) {
-                                        Text(item.optString("store_name", "متجر"), fontWeight = FontWeight.Bold)
-                                        Text(item.optString("subject", "محادثة جديدة"))
-                                        Text("رسائل غير مقروءة: ${item.optInt("unread_count", 0)}", style = MaterialTheme.typography.bodySmall)
+                                }, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Box {
+                                            SouqAvatarInitial(item.optString("store_name", "متجر"), 48.dp)
+                                            if (item.optInt("unread_count", 0) > 0) Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(RoundedCornerShape(50)).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, RoundedCornerShape(50)))
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(item.optString("store_name", "متجر"), fontWeight = FontWeight.Bold, maxLines = 1)
+                                            Text(item.optString("subject", "محادثة جديدة"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                        }
+                                        val unreadCount = item.optInt("unread_count", 0)
+                                        if (unreadCount > 0) Box(Modifier.clip(RoundedCornerShape(50)).background(SouqPalette.Copper).padding(horizontal = 9.dp, vertical = 3.dp)) {
+                                            Text("$unreadCount", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                             }
                         }
                     } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { selectedConversationId = null; chatMessages = JSONArray(); chatPresence = JSONArray(); chatTargetUserId = null }) { Text("رجوع") }
-                            TextButton(enabled = chatTargetUserId != null, onClick = {
-                                val conversationId = selectedConversationId ?: return@TextButton
-                                val target = chatTargetUserId ?: return@TextButton
-                                scope.launch {
-                                    val result = withContext(Dispatchers.IO) { ApiClient.blockChatUser(context, conversationId, target, !chatUserBlocked) }
-                                    if (result.ok) { chatUserBlocked = !chatUserBlocked; apiMessage = if (chatUserBlocked) "تم حظر الطرف الآخر" else "تم إلغاء الحظر" } else apiMessage = "تعذر تغيير حالة الحظر"
-                                }
-                            }) { Text(if (chatUserBlocked) "إلغاء الحظر" else "حظر الطرف الآخر") }
-                        }
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        val chatListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                        LaunchedEffect(chatMessages.length()) { if (chatMessages.length() > 0) chatListState.animateScrollToItem(chatMessages.length() - 1) }
+                        if (chatMessages.length() == 0) SouqEmptyState(SouqIcons.Chat, uiText(language, "ابدأ المحادثة", "Start the conversation", "گفتوگۆکە دەست پێ بکە"), uiText(language, "اكتب رسالتك الأولى أو اختر سؤالاً سريعاً", "Write your first message or pick a quick question", "یەکەم نامەت بنووسە یان پرسیارێکی خێرا هەڵبژێرە"))
+                        LazyColumn(Modifier.weight(1f), state = chatListState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(chatMessages.length()) { index ->
                                 val message = chatMessages.optJSONObject(index) ?: JSONObject()
                                 val messageId = message.optString("id")
                                 val isOwnMessage = message.optString("sender_user_id") == ApiClient.currentUserId()
+                                Column(Modifier.fillMaxWidth()) {
+                                val dayKey = formatIso(message.optString("created_at"), "yyyy-MM-dd")
+                                val previousDayKey = if (index > 0) formatIso(chatMessages.optJSONObject(index - 1)?.optString("created_at").orEmpty(), "yyyy-MM-dd") else ""
+                                if (dayKey != previousDayKey) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 4.dp)) { Text(dayKey, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                }
                                 Box(Modifier.fillMaxWidth()) {
-                                    Card(Modifier.fillMaxWidth().combinedClickable(onClick={}, onLongClick={ selectedMessageMenuId=messageId })) { Column(Modifier.padding(12.dp)) {
-                                        if (message.optString("reply_to_message_id").isNotBlank()) Text("رد على رسالة", style = MaterialTheme.typography.labelSmall)
-                                        Text(if (message.optString("deleted_at").let { it.isNotBlank() && it != "null" }) "تم حذف هذه الرسالة" else message.optString("body"))
+                                    Card(Modifier.fillMaxWidth(0.84f).align(if (isOwnMessage) Alignment.CenterEnd else Alignment.CenterStart).combinedClickable(onClick={}, onLongClick={ selectedMessageMenuId=messageId }), shape = if (isOwnMessage) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp) else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp), colors = CardDefaults.cardColors(containerColor = if (isOwnMessage) SouqPalette.Petrol else MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(12.dp)) {
+                                        if (message.optString("reply_to_message_id").isNotBlank()) Text("↩ " + uiText(language, "رد على رسالة", "Reply", "وەڵام"), style = MaterialTheme.typography.labelSmall, color = if (isOwnMessage) Color(0xFFF2C14E) else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                        val messageDeleted = message.optString("deleted_at").let { it.isNotBlank() && it != "null" }
+                                        Text(if (messageDeleted) "تم حذف هذه الرسالة" else message.optString("body"), fontStyle = if (messageDeleted) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal, color = if (messageDeleted) (if (isOwnMessage) Color.White.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant) else if (isOwnMessage) Color.White else Color.Unspecified)
                                         if (message.optString("attachment_url").isNotBlank()) {
-                                            Text("مرفق: ${message.optString("attachment_kind")}", style = MaterialTheme.typography.bodySmall)
+                                            Text("مرفق: ${message.optString("attachment_kind")}", style = MaterialTheme.typography.bodySmall, color = if (isOwnMessage) Color.White.copy(alpha = 0.8f) else Color.Unspecified)
                                             TextButton(onClick = {
                                                 val mediaUrl = message.optString("attachment_url")
                                                 val mime = message.optString("attachment_mime", "application/octet-stream")
@@ -1669,63 +2436,83 @@ private fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -
                                                         try { context.startActivity(Intent.createChooser(view, "فتح المرفق")) } catch (_: Exception) { apiMessage = "لا يوجد تطبيق لفتح هذا النوع من الملفات" }
                                                     } else apiMessage = "تعذر تنزيل المرفق"
                                                 }
-                                            }) { Text("تنزيل وفتح") }
+                                            }) { Icon(Icons.Default.AttachFile, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(uiText(language, "تنزيل وفتح", "Download & open", "داگرتن و کردنەوە")) }
                                         }
-                                        Text(if (message.optString("read_at").isNotBlank() && message.optString("read_at")!="null") "مقروء ✓✓" else "تم الإرسال ✓", style = MaterialTheme.typography.labelSmall)
-                                        Text("اضغط مطولاً لعرض خيارات الرسالة", style=MaterialTheme.typography.labelSmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(message.optString("created_at"), style = MaterialTheme.typography.labelSmall)
+                                        val messageRead = message.optString("read_at").isNotBlank() && message.optString("read_at") != "null"
+                                        Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(formatIso(message.optString("created_at"), "HH:mm"), style = MaterialTheme.typography.labelSmall, color = if (isOwnMessage) Color.White.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurfaceVariant)
+                                            if (isOwnMessage) Text(if (messageRead) "✓✓" else "✓", style = MaterialTheme.typography.labelSmall, color = if (messageRead) Color(0xFFF2C14E) else Color.White.copy(alpha = 0.65f))
+                                        }
                                     } }
                                     DropdownMenu(expanded=selectedMessageMenuId==messageId,onDismissRequest={selectedMessageMenuId=null}) {
                                         DropdownMenuItem(text={Text("رد على الرسالة")},leadingIcon={Icon(Icons.Default.Reply,null)},onClick={selectedMessageMenuId=null;replyTargetId=messageId})
                                         DropdownMenuItem(text={Text("نسخ النص")},leadingIcon={Icon(Icons.Default.ContentCopy,null)},onClick={selectedMessageMenuId=null;val clipboard=context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager;clipboard.setPrimaryClip(android.content.ClipData.newPlainText("message",message.optString("body")));apiMessage="تم نسخ الرسالة."})
                                         if (isOwnMessage) {
                                             DropdownMenuItem(text={Text("تعديل الرسالة")},leadingIcon={Icon(Icons.Default.Edit,null)},onClick={selectedMessageMenuId=null;editingMessageId=messageId;editingDraft=message.optString("body")})
-                                            DropdownMenuItem(text={Text("حذف الرسالة")},leadingIcon={Icon(Icons.Default.Delete,null)},onClick={selectedMessageMenuId=null;scope.launch { val result=withContext(Dispatchers.IO){ApiClient.deleteMessage(context,messageId)};if(result.ok){val refreshed=withContext(Dispatchers.IO){ApiClient.messages(context,selectedConversationId!!)};if(refreshed.ok)chatMessages=JSONArray(refreshed.body)}else apiMessage="لا يمكن حذف الرسالة: ${result.body}" }})
+                                            DropdownMenuItem(text={Text("حذف الرسالة")},leadingIcon={Icon(Icons.Default.Delete,null)},onClick={selectedMessageMenuId=null;scope.launch { val conversationId=selectedConversationId ?: return@launch; val result=withContext(Dispatchers.IO){ApiClient.deleteMessage(context,messageId)};if(result.ok){val refreshed=withContext(Dispatchers.IO){ApiClient.messages(context,conversationId)};if(refreshed.ok)chatMessages=JSONArray(refreshed.body)}else apiMessage="لا يمكن حذف الرسالة: ${result.body}" }})
                                         } else {
                                             DropdownMenuItem(text={Text("إبلاغ عن الرسالة")},leadingIcon={Icon(Icons.Default.Flag,null)},onClick={selectedMessageMenuId=null;chatReportMessageId=messageId;chatReportReason="spam";chatReportDescription="";chatReportDialogOpen=true})
                                         }
                                     }
                                 }
+                                }
                             }
                         }
-                        if (replyTargetId != null) TextButton(onClick = { replyTargetId = null }) { Text("إلغاء الرد") }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(value = messageDraft, onValueChange = { messageDraft = it; chatWebSocket?.send(JSONObject().put("type", "typing").put("typing", true).toString()) }, modifier = Modifier.weight(1f), label = { Text("اكتب رسالة") })
-                            TextButton(onClick = { attachmentPicker.launch("*/*") }) { Text("إرفاق") }
-                            TextButton(onClick = { if (isRecordingVoice) stopAndSendVoice() else startVoiceRecording() }) { Text(if (isRecordingVoice) "إيقاف وإرسال الصوت" else "🎙 صوت") }
-                            Button(enabled = messageDraft.isNotBlank(), onClick = {
-                                val conversationId = selectedConversationId ?: return@Button
-                                val text = messageDraft
-                                scope.launch { val sent = withContext(Dispatchers.IO) { ApiClient.sendMessage(context, conversationId, text, replyToMessageId = replyTargetId) }; if (sent.ok) { chatWebSocket?.send(JSONObject().put("type", "typing").put("typing", false).toString()); messageDraft = ""; replyTargetId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body) } else apiMessage = "فشل إرسال الرسالة: ${sent.body}" }
-                            }) { Text("إرسال") }
+                        if (messageDraft.isBlank() && chatMessages.length() <= 1) androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(listOf(uiText(language, "هل المنتج متوفر؟", "Is it available?", "ئایا بەردەستە؟"), uiText(language, "كم تكلفة الشحن؟", "What is the shipping cost?", "نرخی گەیاندن چەندە؟"), uiText(language, "هل يوجد خصم؟", "Any discount?", "داشکاندن هەیە؟"))) { suggestion ->
+                                AssistChip(onClick = { messageDraft = suggestion }, label = { Text(suggestion) })
+                            }
+                        }
+                        if (replyTargetId != null) Row(Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(uiText(language, "الرد على رسالة", "Replying to a message", "وەڵامدانەوەی نامە"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            IconButton(onClick = { replyTargetId = null }) { Icon(Icons.Default.Close, contentDescription = uiText(language, "إلغاء الرد", "Cancel reply", "هەڵوەشاندنەوە")) }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(30.dp)).background(MaterialTheme.colorScheme.surface).padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            IconButton(onClick = { attachmentPicker.launch("*/*") }) { Icon(Icons.Default.AttachFile, contentDescription = uiText(language, "إرفاق", "Attach", "هاوپێچ")) }
+                            OutlinedTextField(value = messageDraft, onValueChange = { messageDraft = it; chatWebSocket?.send(JSONObject().put("type", "typing").put("typing", true).toString()) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(24.dp), maxLines = 4,
+                                placeholder = { Text(if (isRecordingVoice) uiText(language, "جارٍ التسجيل…", "Recording…", "تۆمار دەکرێت…") else uiText(language, "اكتب رسالة", "Write a message", "نامەیەک بنووسە")) })
+                            IconButton(onClick = { if (isRecordingVoice) stopAndSendVoice() else startVoiceRecording() }) {
+                                Icon(if (isRecordingVoice) Icons.Default.Stop else Icons.Default.Mic, contentDescription = uiText(language, "رسالة صوتية", "Voice message", "نامەی دەنگی"), tint = if (isRecordingVoice) MaterialTheme.colorScheme.tertiary else LocalContentColor.current)
+                            }
+                            Box(
+                                Modifier.size(46.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (messageDraft.isNotBlank()) SouqPalette.Copper else MaterialTheme.colorScheme.surfaceVariant)
+                                    .clickable(enabled = messageDraft.isNotBlank()) {
+                                        val conversationId = selectedConversationId ?: return@clickable
+                                        val text = messageDraft
+                                        scope.launch { val sent = withContext(Dispatchers.IO) { ApiClient.sendMessage(context, conversationId, text, replyToMessageId = replyTargetId) }; if (sent.ok) { chatWebSocket?.send(JSONObject().put("type", "typing").put("typing", false).toString()); messageDraft = ""; replyTargetId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body) } else apiMessage = "فشل إرسال الرسالة: ${sent.body}" }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) { Icon(Icons.Default.Send, contentDescription = uiText(language, "إرسال", "Send", "ناردن"), tint = if (messageDraft.isNotBlank()) Color.White else MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
                 }
                 Screen.REELS -> ReelsExperience(reelsList, apiMessage, onNavigate) {
                     scope.launch { val refreshed = withContext(Dispatchers.IO) { ApiClient.reels(context) }; if (refreshed.ok) try { reelsList = JSONArray(refreshed.body) } catch (_: Exception) { apiMessage = "استجابة Reels غير صالحة" } }
                 }
-                Screen.ORDERS -> FeatureList(language, listOf("Cart", "Checkout", "Order history", "Shipping tracking", "Payment status"))
-                Screen.PROFILE -> ProfileScreen(language, onNavigate)
+                Screen.ORDERS -> OrdersScreen(language, onNavigate)
+                Screen.PROFILE -> ProfileScreen(language, isMerchant, onNavigate)
                 Screen.MERCHANT_STUDIO -> MerchantStudioScreen(language)
                 Screen.REPAIR_PARTS -> SmartSearchExperience(language, if(language=="en") "mobile repair parts" else if(language=="ku") "پارچەکانی چاککردن" else "قطع صيانة الموبايل")
                 Screen.ADVANCED_SERVICES -> MarketplaceServicesScreen(language)
-                Screen.NOTIFICATIONS -> FeatureList(language, listOf("الإشعارات الجديدة", "إشعارات الطلبات", "إشعارات الرسائل"))
+                Screen.NOTIFICATIONS -> SouqEmptyState(Icons.Default.Notifications, uiText(language, "الإشعارات", "Notifications", "ئاگادارکردنەوەکان"), uiText(language, "افتح أيقونة الجرس بالأعلى لعرض نشاطك", "Tap the bell at the top to see your activity", "کرتە لە زەنگەکە بکە لە سەرەوە"))
                 Screen.SETTINGS -> SettingsScreen(language, isMerchant, onLanguage = onLanguage, onOpenSavedReels = { onNavigate(Screen.REELS) }, darkMode = darkMode, onDarkModeChange = onDarkModeChange)
-                else -> FeatureList(language, listOf("Marketplace preview"))
+                else -> SouqEmptyState(Icons.Default.AutoAwesome, uiText(language, "قريباً", "Coming soon", "بەم زووانە"), uiText(language, "هذه الميزة قيد التطوير", "This feature is being built", "ئەم تایبەتمەندییە لە ژێر دروستکردندایە"))
             }
             }
-            Spacer(Modifier.height(8.dp)); Text("API-connected social screens; other marketplace modules are being integrated.", style = MaterialTheme.typography.bodySmall)
+            }
         }
         if (editingMessageId != null) {
             AlertDialog(
+                shape = RoundedCornerShape(28.dp),
                 onDismissRequest = { editingMessageId = null },
                 title = { Text("تعديل الرسالة") },
                 text = { OutlinedTextField(value = editingDraft, onValueChange = { editingDraft = it }, label = { Text("نص الرسالة") }) },
                 confirmButton = { TextButton(onClick = {
                     val id = editingMessageId ?: return@TextButton
                     scope.launch {
+                        val conversationId = selectedConversationId ?: return@launch
                         val result = withContext(Dispatchers.IO) { ApiClient.editMessage(context, id, editingDraft) }
-                        if (result.ok) { val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, selectedConversationId!!) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body); editingMessageId = null }
+                        if (result.ok) { val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body); editingMessageId = null }
                         else apiMessage = "لا يمكن تعديل الرسالة: ${result.body}"
                     }
                 }) { Text("حفظ") } },
@@ -1753,40 +2540,90 @@ private fun SmartSearchExperience(language: String, initialQuery: String = "") {
     var products by remember { mutableStateOf(JSONArray()) }
     var stores by remember { mutableStateOf(JSONArray()) }
     var status by remember { mutableStateOf("") }
+    var failed by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
+    var showFilters by remember { mutableStateOf(false) }
+    var searched by remember { mutableStateOf(false) }
+
     fun runSearch() {
         val minValue = minPrice.toBigDecimalOrNull()
         val maxValue = maxPrice.toBigDecimalOrNull()
         val ratingValue = minRating.toBigDecimalOrNull()
-        if (minPrice.isNotBlank() && minValue == null) { status = "أدخل قيمة صحيحة للحد الأدنى للسعر."; return }
-        if (maxPrice.isNotBlank() && maxValue == null) { status = "أدخل قيمة صحيحة للحد الأعلى للسعر."; return }
+        failed = true
+        if (minPrice.isNotBlank() && minValue == null) {
+            status = uiText(language, "أدخل قيمة صحيحة للحد الأدنى للسعر.", "Enter a valid minimum price.", "نرخێکی دروست بۆ کەمترین نرخ بنووسە.")
+            return
+        }
+        if (maxPrice.isNotBlank() && maxValue == null) {
+            status = uiText(language, "أدخل قيمة صحيحة للحد الأعلى للسعر.", "Enter a valid maximum price.", "نرخێکی دروست بۆ زۆرترین نرخ بنووسە.")
+            return
+        }
         if (minValue != null && minValue.signum() < 0 || maxValue != null && maxValue.signum() < 0 || minValue != null && maxValue != null && minValue > maxValue) {
-            status = "نطاق السعر غير صحيح؛ يجب أن يكون الحد الأدنى أقل من أو مساوياً للحد الأعلى."; return
+            status = uiText(
+                language,
+                "نطاق السعر غير صحيح؛ يجب أن يكون الحد الأدنى أقل من أو مساوياً للحد الأعلى.",
+                "Invalid price range: the minimum must be lower than or equal to the maximum.",
+                "مەودای نرخ هەڵەیە: دەبێت کەمترین نرخ کەمتر یان یەکسان بێت لەگەڵ زۆرترین."
+            )
+            return
         }
         if (minRating.isNotBlank() && (ratingValue == null || ratingValue < java.math.BigDecimal.ZERO || ratingValue > java.math.BigDecimal("5"))) {
-            status = "أقل تقييم يجب أن يكون رقماً بين 0 و5."; return
+            status = uiText(language, "أقل تقييم يجب أن يكون رقماً بين 0 و5.", "The minimum rating must be a number between 0 and 5.", "کەمترین هەڵسەنگاندن دەبێت ژمارەیەک بێت لە نێوان 0 و 5.")
+            return
         }
         scope.launch {
             loading = true
+            searched = true
             status = ""
+            failed = false
             try {
-                val result = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, query.trim(), minPrice, maxPrice, minRating, if (onlyAvailable) true else null, sort, locale, country.trim(), city.trim()) }
+                val result = withContext(Dispatchers.IO) {
+                    ApiClient.smartSearch(context, query.trim(), minPrice, maxPrice, minRating, if (onlyAvailable) true else null, sort, locale, country.trim(), city.trim())
+                }
                 if (result.ok) {
                     try {
                         val data = JSONObject(result.body)
                         products = data.optJSONArray("products") ?: JSONArray()
                         stores = data.optJSONArray("stores") ?: JSONArray()
-                        status = "${products.length()} منتجات • ${stores.length()} متاجر"
+                        status = if (products.length() == 0 && stores.length() == 0) {
+                            uiText(language, "لا توجد نتائج مطابقة لبحثك.", "No results matched your search.", "هیچ ئەنجامێک نەدۆزرایەوە.")
+                        } else {
+                            uiText(
+                                language,
+                                "${products.length()} منتجات • ${stores.length()} متاجر",
+                                "${products.length()} products • ${stores.length()} stores",
+                                "${products.length()} بەرهەم • ${stores.length()} فرۆشگا"
+                            )
+                        }
                         if (query.isNotBlank()) withContext(Dispatchers.IO) { ApiClient.saveSearch(context, query.trim(), locale) }
-                    } catch (_: Exception) { products = JSONArray(); stores = JSONArray(); status = "تعذر قراءة نتائج البحث؛ حاول مرة أخرى." }
-                } else status = "فشل البحث (${result.code}): ${result.body}"
+                    } catch (_: Exception) {
+                        products = JSONArray(); stores = JSONArray()
+                        failed = true
+                        status = uiText(language, "تعذر قراءة نتائج البحث؛ حاول مرة أخرى.", "Could not read the search results. Please try again.", "نەتوانرا ئەنجامەکان بخوێنرێنەوە؛ تکایە دووبارە هەوڵ بدە.")
+                    }
+                } else {
+                    failed = true
+                    status = uiText(
+                        language,
+                        "فشل البحث (${result.code}).",
+                        "Search failed (${result.code}).",
+                        "گەڕان سەرکەوتوو نەبوو (${result.code})."
+                    )
+                }
             } catch (_: Exception) {
-                status = "تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت وعنوان API ثم أعد المحاولة."
+                failed = true
+                status = uiText(
+                    language,
+                    "تعذر الاتصال بالخادم. تحقق من اتصال الإنترنت وعنوان API ثم أعد المحاولة.",
+                    "Could not reach the server. Check your connection and the API address, then try again.",
+                    "نەتوانرا پەیوەندی بە سێرڤەر بکرێت. پەیوەندی ئینتەرنێت و ناونیشانی API بپشکنە و دووبارە هەوڵ بدە."
+                )
             } finally {
                 loading = false
             }
         }
     }
+
     LaunchedEffect(initialQuery) {
         if (initialQuery.isNotBlank()) {
             kotlinx.coroutines.delay(180)
@@ -1812,66 +2649,284 @@ private fun SmartSearchExperience(language: String, initialQuery: String = "") {
             if (result.ok) try { history = JSONArray(result.body) } catch (_: Exception) { history = JSONArray() }
         } catch (_: Exception) { history = JSONArray() }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp)) {
-        OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text(if (language == "en") "Search products and stores" else if (language == "ku") "گەڕان بۆ بەرهەم و فرۆشگا" else "ابحث عن المنتجات والمتاجر") },
-            trailingIcon = { IconButton(onClick = { runSearch() }) { Icon(Icons.Default.Search, contentDescription = "بحث") } })
+
+    val sortOptions = listOf(
+        "newest" to uiText(language, "الأحدث", "Newest", "نوێترین"),
+        "price_asc" to uiText(language, "الأقل سعراً", "Price: low to high", "نرخ: کەم بۆ زۆر"),
+        "price_desc" to uiText(language, "الأعلى سعراً", "Price: high to low", "نرخ: زۆر بۆ کەم"),
+        "best_selling" to uiText(language, "الأكثر مبيعاً", "Best selling", "زۆرترین فرۆشتن"),
+        "rating" to uiText(language, "الأعلى تقييماً", "Top rated", "بەرزترین هەڵسەنگاندن")
+    )
+
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        SouqTextField(
+            value = query,
+            onValueChange = { query = it },
+            label = uiText(language, "ابحث عن المنتجات والمتاجر", "Search products and stores", "گەڕان بۆ بەرهەم و فرۆشگا"),
+            modifier = Modifier.fillMaxWidth(),
+            leadingIcon = SouqIcons.Search,
+            trailing = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = ""; suggestions = JSONArray() }) {
+                        Icon(Icons.Default.Close, contentDescription = uiText(language, "مسح", "Clear", "پاککردنەوە"), modifier = Modifier.size(18.dp))
+                    }
+                }
+            },
+            imeAction = androidx.compose.ui.text.input.ImeAction.Search,
+            onDone = { runSearch() }
+        )
+
+        if (loading) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)))
+        }
+
         if (suggestions.length() > 0) {
-            androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            androidx.compose.foundation.lazy.LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(minOf(suggestions.length(), 8)) { idx ->
                     val item = suggestions.optJSONObject(idx) ?: JSONObject()
-                    AssistChip(onClick = { when(item.optString("type")){ "country" -> { country = item.optString("label"); query = "" }; "city" -> { val parts=item.optString("label").split(" · "); city=parts.firstOrNull().orEmpty(); if(parts.size>1) country=parts.last(); query="" }; else -> query=item.optString("label") }; runSearch() }, label = { Text(item.optString("label"), maxLines = 1) })
+                    AssistChip(
+                        onClick = {
+                            when (item.optString("type")) {
+                                "country" -> { country = item.optString("label"); query = "" }
+                                "city" -> {
+                                    val parts = item.optString("label").split(" · ")
+                                    city = parts.firstOrNull().orEmpty()
+                                    if (parts.size > 1) country = parts.last()
+                                    query = ""
+                                }
+                                else -> query = item.optString("label")
+                            }
+                            runSearch()
+                        },
+                        label = { Text(item.optString("label"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    )
                 }
             }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = minPrice, onValueChange = { minPrice = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12) }, modifier = Modifier.weight(1f), label = { Text("أقل سعر") }, singleLine = true)
-            OutlinedTextField(value = maxPrice, onValueChange = { maxPrice = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12) }, modifier = Modifier.weight(1f), label = { Text("أعلى سعر") }, singleLine = true)
-        }
+
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = minRating, onValueChange = { minRating = it.filter { ch -> ch.isDigit() || ch == '.' }.take(3) }, modifier = Modifier.weight(1f), label = { Text("أقل تقييم 0–5") }, singleLine = true)
-            Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(checked = onlyAvailable, onCheckedChange = { onlyAvailable = it }); Text("متوفر فقط") }
+            FilterChip(
+                selected = showFilters,
+                onClick = { showFilters = !showFilters },
+                label = { Text(uiText(language, "تصفية متقدمة", "Advanced filters", "فلتەری پێشکەوتوو")) },
+                leadingIcon = { Icon(Icons.Default.Tune, null, modifier = Modifier.size(16.dp)) }
+            )
+            Spacer(Modifier.weight(1f))
+            if (minPrice.isNotBlank() || maxPrice.isNotBlank() || minRating.isNotBlank() || country.isNotBlank() || city.isNotBlank() || onlyAvailable) {
+                TextButton(onClick = {
+                    minPrice = ""; maxPrice = ""; minRating = ""; country = ""; city = ""; onlyAvailable = false
+                }) {
+                    Text(uiText(language, "إعادة ضبط", "Reset", "ڕێکخستنەوە"), style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(value = country, onValueChange = { country = it }, modifier = Modifier.weight(1f), label = { Text("البلد") }, singleLine = true)
-            OutlinedTextField(value = city, onValueChange = { city = it }, modifier = Modifier.weight(1f), label = { Text("المدينة") }, singleLine = true)
+
+        if (showFilters) {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = minPrice,
+                            onValueChange = { minPrice = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12) },
+                            modifier = Modifier.weight(1f),
+                            label = { Text(uiText(language, "أقل سعر", "Min price", "کەمترین نرخ")) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        OutlinedTextField(
+                            value = maxPrice,
+                            onValueChange = { maxPrice = it.filter { ch -> ch.isDigit() || ch == '.' }.take(12) },
+                            modifier = Modifier.weight(1f),
+                            label = { Text(uiText(language, "أعلى سعر", "Max price", "زۆرترین نرخ")) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = minRating,
+                            onValueChange = { minRating = it.filter { ch -> ch.isDigit() || ch == '.' }.take(3) },
+                            modifier = Modifier.weight(1f),
+                            label = { Text(uiText(language, "أقل تقييم 0–5", "Min rating 0–5", "کەمترین هەڵسەنگاندن 0–5")) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = onlyAvailable, onCheckedChange = { onlyAvailable = it })
+                            Text(uiText(language, "متوفر فقط", "In stock only", "تەنها بەردەست"), style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = country,
+                            onValueChange = { country = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text(uiText(language, "البلد", "Country", "وڵات")) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        OutlinedTextField(
+                            value = city,
+                            onValueChange = { city = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text(uiText(language, "المدينة", "City", "شار")) },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                    }
+                }
+            }
         }
-        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(listOf("newest" to "الأحدث", "price_asc" to "الأقل سعراً", "price_desc" to "الأعلى سعراً", "best_selling" to "الأكثر مبيعاً", "rating" to "الأعلى تقييماً")) { (key, label) ->
+
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(sortOptions.size) { idx ->
+                val (key, label) = sortOptions[idx]
                 FilterChip(selected = sort == key, onClick = { sort = key }, label = { Text(label, maxLines = 1) })
             }
         }
-        Button(onClick = { runSearch() }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text(if (loading) "جارٍ البحث..." else "بحث وتطبيق الفلاتر") }
-        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+
+        SouqPrimaryButton(
+            label = if (loading) uiText(language, "جارٍ البحث...", "Searching...", "گەڕان...") else uiText(language, "بحث وتطبيق الفلاتر", "Search with filters", "گەڕان و جێبەجێکردنی فلتەر"),
+            onClick = { runSearch() },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !loading,
+            loading = loading,
+            icon = SouqIcons.Search
+        )
+
+        if (status.isNotBlank()) {
+            SouqStatusStrip(status, success = !failed)
+        }
+
         if (products.length() == 0 && stores.length() == 0 && history.length() > 0) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("عمليات البحث الأخيرة", fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = { scope.launch { val cleared=withContext(Dispatchers.IO){ApiClient.clearSearchHistory(context)}; if(cleared.ok) history=JSONArray() } }) { Text("مسح السجل") }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                (0 until minOf(history.length(), 5)).forEach { idx ->
-                    val term = history.optJSONObject(idx)?.optString("query").orEmpty()
-                    if (term.isNotBlank()) AssistChip(onClick = { query = term; runSearch() }, label = { Text(term, maxLines = 1) })
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        uiText(language, "عمليات البحث الأخيرة", "Recent searches", "گەڕانەکانی ئەم دواییە"),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    TextButton(onClick = {
+                        scope.launch {
+                            val cleared = withContext(Dispatchers.IO) { ApiClient.clearSearchHistory(context) }
+                            if (cleared.ok) history = JSONArray()
+                        }
+                    }) {
+                        Text(uiText(language, "مسح السجل", "Clear history", "سڕینەوەی مێژوو"), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(minOf(history.length(), 8)) { idx ->
+                        val term = history.optJSONObject(idx)?.optString("query").orEmpty()
+                        if (term.isNotBlank()) {
+                            AssistChip(onClick = { query = term; runSearch() }, label = { Text(term, maxLines = 1) })
+                        }
+                    }
                 }
             }
         }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(products.length()) { idx ->
-                val item = products.optJSONObject(idx) ?: JSONObject()
-                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                    Text(item.optString("title"), fontWeight = FontWeight.Bold)
-                    val amount = runCatching { java.math.BigDecimal(item.optString("price_minor", "0")).movePointLeft(2).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() }.getOrDefault("—")
-                    Text("${item.optString("store_name")} • $amount ${item.optString("currency_code")}")
-                    Text("التقييم ${item.optString("average_rating")} (${item.optInt("review_count")}) • مبيعات ${item.optLong("units_sold")}", style = MaterialTheme.typography.bodySmall)
-                    Text(if (item.isNull("available_quantity")) "خدمة" else "المتوفر: ${item.optLong("available_quantity")}", style = MaterialTheme.typography.bodySmall)
-                } }
+
+        LazyColumn(
+            Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(bottom = 20.dp)
+        ) {
+            if (products.length() > 0) {
+                item {
+                    SouqSectionBar(
+                        title = uiText(language, "المنتجات", "Products", "بەرهەمەکان"),
+                        subtitle = uiText(language, "${products.length()} نتيجة", "${products.length()} results", "${products.length()} ئەنجام")
+                    )
+                }
+                items((products.length() + 1) / 2) { rowIdx ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (col in 0..1) {
+                            val idx = rowIdx * 2 + col
+                            if (idx < products.length()) {
+                                val item = products.optJSONObject(idx) ?: JSONObject()
+                                val amount = runCatching {
+                                    java.math.BigDecimal(item.optString("price_minor", "0"))
+                                        .movePointLeft(2).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
+                                }.getOrDefault("—")
+                                SouqProductCard(
+                                    title = item.optString("title"),
+                                    storeName = item.optString("store_name"),
+                                    priceText = "$amount ${item.optString("currency_code")}",
+                                    modifier = Modifier.weight(1f),
+                                    imageUrl = homeProductImage(item),
+                                    rating = item.optString("average_rating"),
+                                    badge = if (!item.isNull("available_quantity") && item.optLong("available_quantity") <= 0)
+                                        uiText(language, "نفدت", "Sold out", "تەواو بوو") else null,
+                                    onClick = {}
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
-            items(stores.length()) { idx ->
-                val item = stores.optJSONObject(idx) ?: JSONObject()
-                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
-                    Text(item.optString("name"), fontWeight = FontWeight.Bold)
-                    Text("متجر • ${item.optInt("product_count")} منتجات • ${item.optString("verification_status")}", style = MaterialTheme.typography.bodySmall)
-                } }
+            if (stores.length() > 0) {
+                item {
+                    SouqSectionBar(
+                        title = uiText(language, "المتاجر", "Stores", "فرۆشگاکان"),
+                        subtitle = uiText(language, "${stores.length()} متجر", "${stores.length()} stores", "${stores.length()} فرۆشگا")
+                    )
+                }
+                items(stores.length()) { idx ->
+                    val item = stores.optJSONObject(idx) ?: JSONObject()
+                    Card(
+                        Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            SouqAvatarInitial(item.optString("name"), 46.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    item.optString("name"),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    uiText(
+                                        language,
+                                        "متجر • ${item.optInt("product_count")} منتجات",
+                                        "Store • ${item.optInt("product_count")} products",
+                                        "فرۆشگا • ${item.optInt("product_count")} بەرهەم"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            val verified = item.optString("verification_status")
+                            if (verified.isNotBlank() && verified != "unverified") {
+                                Icon(Icons.Default.Verified, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            if (searched && !loading && products.length() == 0 && stores.length() == 0 && !failed) {
+                item {
+                    SouqEmptyState(
+                        icon = SouqIcons.Search,
+                        title = uiText(language, "لا توجد نتائج مطابقة", "No matching results", "هیچ ئەنجامێکی گونجاو نییە"),
+                        subtitle = uiText(language, "جرّب كلمات أخرى أو خفّف الفلاتر", "Try different words or fewer filters", "وشەی تر تاقی بکەرەوە یان فلتەر کەم بکە")
+                    )
+                }
             }
         }
     }
@@ -1881,6 +2936,7 @@ private fun SmartSearchExperience(language: String, initialQuery: String = "") {
 private fun ColumnScope.ReelsExperience(reels: JSONArray, apiMessage: String, onNavigate: (Screen) -> Unit, onRefresh: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val language = context.getSharedPreferences("gsq_settings", android.content.Context.MODE_PRIVATE).getString("language", "ar") ?: "ar"
     val pageCount = reels.length()
     val pagerState = rememberPagerState(pageCount = { pageCount.coerceAtLeast(1) })
     var caption by remember { mutableStateOf("") }
@@ -1910,83 +2966,57 @@ private fun ColumnScope.ReelsExperience(reels: JSONArray, apiMessage: String, on
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> videoUri = uri }
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> coverUri = uri }
 
-    Column(Modifier.fillMaxWidth().weight(1f)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("رليز GLOBAL SOUQ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Row {
-                TextButton(onClick = { videoPicker.launch("video/*") }) { Text("اختيار فيديو") }
-                TextButton(onClick = { coverPicker.launch("image/*") }) { Text("الغلاف") }
-                TextButton(onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.savedReels(context) }; if (result.ok) { storeReels = JSONArray(result.body); storeTitle = "الفيديوهات المحفوظة" } else uploadMessage = "تعذر تحميل المحفوظات" } }) { Text("المحفوظات") }
-            }
-        }
-        OutlinedTextField(value = caption, onValueChange = { caption = it.take(2200) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text("وصف الفيديو") })
-        OutlinedTextField(value=reelProductQuery,onValueChange={reelProductQuery=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("اربط منتجاً بالفيديو (اختياري)")},placeholder={Text("ابحث عن المنتج الذي يظهر في الفيديو")})
-        OutlinedTextField(value=reelProductCurrency,onValueChange={reelProductCurrency=it.filter(Char::isLetter).uppercase().take(3)},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text("عملة المنتج (ISO، مثال EUR أو USD)")})
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            TextButton(enabled=reelProductQuery.trim().length>=2,onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.smartSearch(context,reelProductQuery.trim(),locale="ar",currency=reelProductCurrency)}; if(r.ok)try{reelProductResults=JSONObject(r.body).optJSONArray("products")?:JSONArray()}catch(_:Exception){uploadMessage="استجابة البحث غير صالحة"}else uploadMessage="تعذر البحث عن المنتج" }}) { Text("بحث عن منتج") }
-            if(selectedReelProductId.isNotBlank()) Text("تم اختيار: $selectedReelProductTitle",style=MaterialTheme.typography.labelSmall)
-        }
-        val ownedStoreIds=(0 until myStores.length()).mapNotNull{myStores.optJSONObject(it)?.takeIf{store->store.optString("member_role") in setOf("owner","manager","catalog_manager")}?.optString("store_id")}.toSet()
-        val visibleReelProducts=(0 until reelProductResults.length()).mapNotNull{reelProductResults.optJSONObject(it)}.filter{product->val store=product.optString("store_id");if(selectedStoreId.isNotBlank())store==selectedStoreId else store in ownedStoreIds}.take(4)
-        visibleReelProducts.forEach { product -> Row(Modifier.fillMaxWidth().clickable { selectedReelProductId=product.optString("product_id"); selectedReelProductTitle=product.optString("title"); reelProductResults=JSONArray() }.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){ Text(product.optString("title"),modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall); TextButton(onClick={selectedReelProductId=product.optString("product_id");selectedReelProductTitle=product.optString("title");reelProductResults=JSONArray()}){Text("اختيار")} } }
-        if(reelProductResults.length()>0&&visibleReelProducts.isEmpty())Text("لا توجد نتائج من متجرك الذي اخترته أو من متاجرك التي تملك صلاحية إدارتها.",style=MaterialTheme.typography.labelSmall)
-        if(selectedReelProductId.isNotBlank()) TextButton(onClick={selectedReelProductId="";selectedReelProductTitle=""}){Text("إزالة المنتج المرتبط")}
-
-        Box {
-            TextButton(onClick = { storeMenuExpanded = true }) { Text(if (selectedStoreId.isBlank()) "النشر على الحساب الشخصي ▾" else "النشر على المتجر المحدد ▾") }
-            DropdownMenu(expanded = storeMenuExpanded, onDismissRequest = { storeMenuExpanded = false }) {
-                DropdownMenuItem(text = { Text("حساب شخصي") }, onClick = { selectedStoreId = ""; storeMenuExpanded = false })
-                (0 until myStores.length()).forEach { index ->
-                    val store = myStores.optJSONObject(index) ?: JSONObject()
-                    if (store.optString("approval_status") == "approved" && store.optString("member_role") in setOf("owner", "manager", "catalog_manager")) {
-                        DropdownMenuItem(text = { Text(store.optString("name")) }, onClick = { selectedStoreId = store.optString("store_id"); storeMenuExpanded = false })
-                    }
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (videoUri == null) "لم يتم اختيار فيديو" else "تم اختيار الفيديو", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f))
-            TextButton(enabled = videoUri != null && !uploading, onClick = {
-                val selectedVideo = videoUri ?: return@TextButton
-                scope.launch {
-                    uploading = true; uploadMessage = "جارٍ رفع الفيديو..."
-                    val videoResult = withContext(Dispatchers.IO) { ApiClient.uploadReelMedia(context, selectedVideo, "video") }
-                    if (!videoResult.ok) { uploadMessage = "فشل رفع الفيديو: ${videoResult.body}"; uploading = false; return@launch }
-                    val videoJson = try { JSONObject(videoResult.body) } catch (_: Exception) { JSONObject() }
-                    var coverUrl: String? = videoJson.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" }
-                    val selectedCover = coverUri
-                    if (selectedCover != null) {
-                        uploadMessage = "جارٍ رفع صورة الغلاف..."
-                        val coverResult = withContext(Dispatchers.IO) { ApiClient.uploadReelMedia(context, selectedCover, "image") }
-                        if (!coverResult.ok) { uploadMessage = "تم رفع الفيديو لكن فشل الغلاف: ${coverResult.body}"; uploading = false; return@launch }
-                        val coverJson = JSONObject(coverResult.body)
-                        coverUrl = coverJson.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" } ?: coverJson.optString("url").takeIf { it.isNotBlank() }
-                    }
-                    val duration = withContext(Dispatchers.IO) {
-                        val retriever = MediaMetadataRetriever()
-                        try { retriever.setDataSource(context, selectedVideo); (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) } catch (_: Exception) { 0L } finally { try { retriever.release() } catch (_: Exception) {} }
-                    }
-                    if (duration !in 1000L..180000L) { uploadMessage = "مدة الفيديو يجب أن تكون بين ثانية و3 دقائق."; uploading = false; return@launch }
-                    val created = withContext(Dispatchers.IO) { ApiClient.createReel(context, videoJson.optString("url"), coverUrl, caption, duration, storeId=selectedStoreId.takeIf { it.isNotBlank() }, topicTags=Regex("#([A-Za-z0-9_]{2,32})").findAll(caption).map { it.groupValues[1].lowercase() }.distinct().take(12).toList()) }
-                    uploadMessage = if (created.ok) "تم نشر الفيديو بنجاح" else "فشل نشر الفيديو: ${created.body}"
-                    if (created.ok) {
-                        val newReelId=try{JSONObject(created.body).optString("id")}catch(_:Exception){""}
-                        if(newReelId.isNotBlank() && selectedReelProductId.isNotBlank()){
-                            val linked=withContext(Dispatchers.IO){ApiClient.linkReelProduct(context,newReelId,selectedReelProductId,reelProductCurrency)}
-                            uploadMessage=if(linked.ok) "تم نشر الفيديو وربط المنتج به؛ يمكن الشراء من داخل الفيديو." else "نُشر الفيديو لكن تعذر ربط المنتج: ${linked.body}"
-                        }
-                        caption = ""; videoUri = null; coverUri = null; selectedReelProductId="";selectedReelProductTitle="";reelProductQuery=""; onRefresh()
-                    }
-                    uploading = false
-                }
-            }) { Text(if (uploading) "جارٍ النشر…" else "نشر") }
-        }
-        if (uploadMessage.isNotBlank()) Text(uploadMessage, style = MaterialTheme.typography.labelSmall)
+    var composerOpen by remember { mutableStateOf(false) }
+    val isSeller = (0 until myStores.length()).any { idx -> myStores.optJSONObject(idx)?.optString("member_role").orEmpty() in setOf("owner", "manager", "catalog_manager") }
+    Box(Modifier.fillMaxWidth().weight(1f)) {
         if (apiMessage.isNotBlank() && pageCount == 0) Text(apiMessage, style = MaterialTheme.typography.bodySmall)
         if (pageCount == 0) {
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { Text("لا توجد فيديوهات بعد. اختر فيديو وابدأ النشر.") }
+            val reelsLanguage = LocalContext.current.getSharedPreferences("gsq_settings", android.content.Context.MODE_PRIVATE).getString("language", "ar") ?: "ar"
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.padding(horizontal = 28.dp)) {
+                    // بطاقات ريلز مكدّسة: معاينة بصرية لشكل القسم قبل أول فيديو
+                    Box(Modifier.size(width = 168.dp, height = 224.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = -9f; translationX = -16f }.clip(RoundedCornerShape(26.dp)).background(SouqPalette.PetrolSoft.copy(alpha = 0.45f)))
+                        Box(Modifier.fillMaxSize().graphicsLayer { rotationZ = 9f; translationX = 16f }.clip(RoundedCornerShape(26.dp)).background(SouqPalette.Petrol.copy(alpha = 0.75f)))
+                        Box(Modifier.fillMaxSize().clip(RoundedCornerShape(26.dp)).background(SouqBrandGradient).border(1.dp, Color(0xFFF2C14E).copy(alpha = 0.35f), RoundedCornerShape(26.dp)), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(66.dp).clip(CircleShape).background(SouqAccentGradient), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.PlayArrow, null, Modifier.size(36.dp), tint = SouqPalette.PetrolDeep)
+                            }
+                            Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(width = 92.dp, height = 9.dp).clip(RoundedCornerShape(5.dp)).background(Color.White.copy(alpha = 0.55f)))
+                                Box(Modifier.size(width = 58.dp, height = 7.dp).clip(RoundedCornerShape(4.dp)).background(Color(0xFFF2C14E).copy(alpha = 0.7f)))
+                            }
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(uiText(reelsLanguage, "رليز GLOBAL SOUQ", "GLOBAL SOUQ Reels", "ڕیڵزی GLOBAL SOUQ"), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        Text(uiText(reelsLanguage, "فيديوهات قصيرة من التجار… شاهد، اربط منتجاتك، ودع الزبون يشتري من داخل الفيديو.", "Short videos from sellers — watch, link your products, and let buyers shop inside the video.", "ڤیدیۆ کورتی فرۆشیاران… ببینە، بەرهەمەکانت ببەستەوە، و کڕەر لە ناو ڤیدیۆکە دەکڕێت."), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    }
+                    Button(onClick = { composerOpen = true }, shape = RoundedCornerShape(50), contentPadding = PaddingValues(horizontal = 26.dp, vertical = 14.dp)) {
+                        Icon(SouqIcons.Plus, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(uiText(reelsLanguage, "انشر فيديوك الأول", "Publish your first video", "بڵاوی یەکەم ڤیدیۆت بکەرەوە"), fontWeight = FontWeight.Bold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            uiText(reelsLanguage, "شراء من الفيديو", "Shop in-video", "کڕین لە ڤیدیۆ"),
+                            uiText(reelsLanguage, "ربط منتجاتك", "Link products", "بەستنەوەی بەرهەم"),
+                            uiText(reelsLanguage, "وصول أوسع", "Wider reach", "گەیشتنی فراوانتر")
+                        ).forEach { chip ->
+                            Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                Text(chip, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    TextButton(onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.savedReels(context) }; if (result.ok) { storeReels = JSONArray(result.body); storeTitle = uiText(reelsLanguage, "الفيديوهات المحفوظة", "Saved videos", "ڤیدیۆ پاشەکەوتکراوەکان") } else uploadMessage = uiText(reelsLanguage, "تعذر تحميل المحفوظات", "Could not load saved items", "نەتوانرا پاشەکەوتکراوەکان بار بکرێن") } }) {
+                        Icon(SouqIcons.Bookmark, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(uiText(reelsLanguage, "الفيديوهات المحفوظة", "Saved videos", "ڤیدیۆ پاشەکەوتکراوەکان"))
+                    }
+                }
+            }
         } else {
-            VerticalPager(state = pagerState, modifier = Modifier.fillMaxWidth().weight(1f), beyondViewportPageCount = 1) { page ->
+            VerticalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
                 val reel = reels.optJSONObject(page) ?: JSONObject()
                 val reelId = reel.optString("id")
                 val videoUrl = ApiClient.resolveReelMediaUrl(context, reel.optString("video_url"))
@@ -2018,10 +3048,10 @@ private fun ColumnScope.ReelsExperience(reels: JSONArray, apiMessage: String, on
                 Box(Modifier.fillMaxSize().background(Color.Black)) {
                     AndroidView(factory = { viewContext -> PlayerView(viewContext).apply { this.player = player; useController = false; resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM } }, update = { it.player = player }, modifier = Modifier.fillMaxSize())
                     val thumbnail = reel.optString("thumbnail_url").takeIf { it.startsWith("https://") }
-                    if (!firstFrameRendered && thumbnail != null) AsyncImage(model = ImageRequest.Builder(context).data(ApiClient.resolveReelMediaUrl(context, thumbnail)).headers(okhttp3.Headers.Builder().apply { ApiClient.reelMediaHeaders(context, ApiClient.resolveReelMediaUrl(context, thumbnail)).forEach { (key, value) -> add(key, value) } }.build()).build(), contentDescription = "غلاف الفيديو", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(14.dp)) {
+                    if (!firstFrameRendered && thumbnail != null) AsyncImage(model = ImageRequest.Builder(context).data(ApiClient.resolveReelMediaUrl(context, thumbnail)).headers(okhttp3.Headers.Builder().apply { ApiClient.reelMediaHeaders(context, ApiClient.resolveReelMediaUrl(context, thumbnail)).forEach { (key, value) -> add(key, value) } }.build()).build(), contentDescription = uiText(language, "غلاف الفيديو", "Video cover", "بەرگی ڤیدیۆ"), contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000)))).padding(start = 14.dp, end = 76.dp, top = 14.dp, bottom = 14.dp)) {
                         Text(reel.optString("caption"), color = Color.White, style = MaterialTheme.typography.bodyLarge)
-                        Text("مشاهدات ${reel.optLong("view_count")}  •  إعجابات ${reel.optLong("like_count")}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                        Text(uiText(language, "مشاهدات ${reel.optLong("view_count")}  •  إعجابات ${reel.optLong("like_count")}", "${reel.optLong("view_count")} views  •  ${reel.optLong("like_count")} likes", "${reel.optLong("view_count")} بینین  •  ${reel.optLong("like_count")} بەدڵبوون"), color = Color.White, style = MaterialTheme.typography.labelSmall)
                         val linkedProduct=reel.optJSONObject("linked_product")
                         if(linkedProduct!=null){
                             val productPrice=linkedProduct.optJSONObject("price")?:JSONObject()
@@ -2030,62 +3060,180 @@ private fun ColumnScope.ReelsExperience(reels: JSONArray, apiMessage: String, on
                             Card(colors=CardDefaults.cardColors(containerColor=Color(0xEFFFFFFF)),shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                                     if(linkedMedia.length()>0){val imageUrl=linkedMedia.optJSONObject(0)?.optString("url").orEmpty();if(imageUrl.startsWith("https://"))AsyncImage(model=imageUrl,contentDescription=linkedProduct.optString("title"),modifier=Modifier.fillMaxWidth().height(92.dp),contentScale=ContentScale.Crop)}
-                                    Text("🛍 ${linkedProduct.optString("title")}",fontWeight=FontWeight.Bold,color=Color(0xFF172033),maxLines=1)
+                                    Text(linkedProduct.optString("title"),fontWeight=FontWeight.Bold,color=Color(0xFF172033),maxLines=1)
                                     Text("${linkedProduct.optString("store_name")}  •  ${productPrice.optLong("amount_minor")} ${productPrice.optString("currency_code")}",style=MaterialTheme.typography.labelSmall,color=Color(0xFF344054))
-                                    TextButton(onClick={showProductDetails=!showProductDetails}){Text(if(showProductDetails)"إخفاء المواصفات والصور" else "عرض المواصفات والصور",color=MaterialTheme.colorScheme.primary)}
+                                    TextButton(onClick={showProductDetails=!showProductDetails}){Text(if(showProductDetails)uiText(language, "إخفاء المواصفات والصور", "Hide details and photos", "شاردنەوەی وردەکاری و وێنەکان") else uiText(language, "عرض المواصفات والصور", "Show details and photos", "پیشاندانی وردەکاری و وێنەکان"),color=MaterialTheme.colorScheme.primary)}
                                     if(showProductDetails){Text(linkedProduct.optString("description"),color=Color(0xFF344054),style=MaterialTheme.typography.bodySmall);val attrs=linkedProduct.optJSONObject("attributes")?:JSONObject();attrs.keys().forEach{key->Text("$key: ${attrs.opt(key)}",color=Color(0xFF344054),style=MaterialTheme.typography.labelSmall)};Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){(0 until linkedMedia.length()).forEach{idx->val mediaUrl=linkedMedia.optJSONObject(idx)?.optString("url").orEmpty();if(mediaUrl.startsWith("https://"))AsyncImage(model=mediaUrl,contentDescription=linkedProduct.optString("title"),modifier=Modifier.size(86.dp),contentScale=ContentScale.Crop)}}}
                                     Row(horizontalArrangement=Arrangement.spacedBy(2.dp)) {
-                                        TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.addToCart(context,linkedProduct.optString("product_id"),productPrice.optString("currency_code"),1)};if(r.ok){uploadMessage="أُضيف المنتج إلى السلة؛ يمكنك إتمام الطلب الآن.";onNavigate(Screen.CART)}else uploadMessage="تعذرت الإضافة إلى السلة: ${r.body}" }}){Text("أضف للسلة واشترِ",color=MaterialTheme.colorScheme.primary)}
-                                        TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.startConversation(context,linkedProduct.optString("store_id"),"استفسار عن ${linkedProduct.optString("title")}")};if(r.ok)onNavigate(Screen.CHATS)else uploadMessage="تعذرت مراسلة التاجر: ${r.body}" }}){Text("مراسلة التاجر",color=MaterialTheme.colorScheme.primary)}
+                                        TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.addToCart(context,linkedProduct.optString("product_id"),productPrice.optString("currency_code"),1)};if(r.ok){uploadMessage=uiText(language, "أُضيف المنتج إلى السلة؛ يمكنك إتمام الطلب الآن.", "Added to cart — you can complete your order now.", "زیادکرا بۆ سەبەتە؛ ئێستا دەتوانیت داواکاری تەواو بکەیت.");onNavigate(Screen.CART)}else uploadMessage=uiText(language, "تعذرت الإضافة إلى السلة: ${r.body}", "Could not add to cart: ${r.body}", "نەتوانرا زیاد بکرێت بۆ سەبەتە: ${r.body}") }}){Text(uiText(language, "أضف للسلة واشترِ", "Add to cart", "زیادکردن بۆ سەبەتە"),color=MaterialTheme.colorScheme.primary)}
+                                        TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.startConversation(context,linkedProduct.optString("store_id"),uiText(language, "استفسار عن ${linkedProduct.optString("title")}", "Inquiry about ${linkedProduct.optString("title")}", "پرسیار دەربارەی ${linkedProduct.optString("title")}"))};if(r.ok)onNavigate(Screen.CHATS)else uploadMessage=uiText(language, "تعذرت مراسلة التاجر: ${r.body}", "Could not message the seller: ${r.body}", "نەتوانرا پەیام بۆ فرۆشیار بنێردرێت: ${r.body}") }}){Text(uiText(language, "مراسلة التاجر", "Message seller", "پەیام بۆ فرۆشیار"),color=MaterialTheme.colorScheme.primary)}
                                     }
-                                    TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.createPriceAlert(context,linkedProduct.optString("product_id"),productPrice.optString("currency_code"))};uploadMessage=if(r.ok)"سننبهك عند انخفاض السعر." else "تعذر تفعيل تنبيه السعر: ${r.body}" }}){Text("🔔 نبّهني عند انخفاض السعر",color=MaterialTheme.colorScheme.primary)}
+                                    TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.createPriceAlert(context,linkedProduct.optString("product_id"),productPrice.optString("currency_code"))};uploadMessage=if(r.ok)uiText(language, "سننبهك عند انخفاض السعر.", "We will alert you when the price drops.", "ئاگادارت دەکەینەوە کاتێک نرخ کەم بێت.") else uiText(language, "تعذر تفعيل تنبيه السعر: ${r.body}", "Could not enable the price alert: ${r.body}", "نەتوانرا ئاگادارکردنەوەی نرخ چالاک بکرێت: ${r.body}") }}){Text(uiText(language, "نبّهني عند انخفاض السعر", "Alert me on price drop", "ئاگادارم بکەرەوە بە کەمبوونی نرخ"),color=MaterialTheme.colorScheme.primary)}
                                 }
                             }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { ApiClient.likeReel(context, reelId, !reel.optBoolean("liked_by_me")) }; onRefresh() } }) { Text(if (reel.optBoolean("liked_by_me")) "♥ أعجبني" else "♡ إعجاب", color = Color.White) }
-                            TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { ApiClient.saveReel(context, reelId, !reel.optBoolean("saved_by_me")) }; onRefresh() } }) { Text(if (reel.optBoolean("saved_by_me")) "★ محفوظ" else "☆ حفظ", color = Color.White) }
-                            TextButton(onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.followReelCreator(context, reel.optString("owner_user_id"), !reel.optBoolean("following_creator")) }; uploadMessage = if (result.ok) "تم تحديث المتابعة" else "تعذرت المتابعة"; onRefresh() } }) { Text(if (reel.optBoolean("following_creator")) "متابَع" else "متابعة", color = Color.White) }
-                        }
-                        Row {
-                            TextButton(onClick = {
-                                scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.reelComments(context, reelId) }; if (result.ok) { comments = JSONArray(result.body); commentsFor = reelId } else uploadMessage = "تعذر تحميل التعليقات" }
-                            }) { Text("تعليقات (${reel.optLong("comment_count")})", color = Color.White) }
-                            TextButton(onClick = {
-                                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "شاهد هذا الفيديو على GLOBAL SOUQ: $videoUrl")
-                                try { context.startActivity(Intent.createChooser(intent, "مشاركة الفيديو")); scope.launch { withContext(Dispatchers.IO) { ApiClient.shareReel(context, reelId) } } } catch (_: Exception) { uploadMessage = "تعذرت المشاركة" }
-                            }) { Text("مشاركة", color = Color.White) }
-                            TextButton(onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.reportReel(context, reelId, "other") }; uploadMessage = if (result.ok) "تم إرسال البلاغ" else "تعذر إرسال البلاغ" } }) { Text("إبلاغ", color = Color.White) }
-                        }
-                        val storeId = reel.optString("store_id").takeIf { it.isNotBlank() && it != "null" }
-                        if (storeId != null) TextButton(onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.storeReels(context, storeId) }; if (result.ok) { storeReels = JSONArray(result.body); storeTitle = "فيديوهات المتجر" } else uploadMessage = "تعذر تحميل فيديوهات المتجر" } }) { Text("فيديوهات هذا المتجر", color = Color.White) }
+                        val creatorFollowed = reel.optBoolean("following_creator")
+                        Box(
+                            Modifier.padding(top = 8.dp).clip(RoundedCornerShape(50)).background(if (creatorFollowed) Color(0x33FFFFFF) else SouqPalette.Copper)
+                                .clickable { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.followReelCreator(context, reel.optString("owner_user_id"), !reel.optBoolean("following_creator")) }; uploadMessage = if (result.ok) uiText(language, "تم تحديث المتابعة", "Follow updated", "شوێنکەوتن نوێکرایەوە") else uiText(language, "تعذرت المتابعة", "Could not follow", "نەتوانرا شوێن بکەویت"); onRefresh() } }
+                        ) { Text(if (creatorFollowed) uiText(language, "متابَع", "Following", "شوێنکەوتوو") else uiText(language, "متابعة", "Follow", "شوێنکەوتن"), color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+                        if (uploadMessage.isNotBlank()) Text(uploadMessage, color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+                    }
+                    Column(
+                        Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        val liked = reel.optBoolean("liked_by_me")
+                        val savedByMe = reel.optBoolean("saved_by_me")
+                        SouqReelAction(if (liked) SouqIcons.HeartFilled else SouqIcons.Heart, reel.optLong("like_count").toString(), onClick = { scope.launch { withContext(Dispatchers.IO) { ApiClient.likeReel(context, reelId, !reel.optBoolean("liked_by_me")) }; onRefresh() } }, tint = if (liked) Color(0xFFFF4D6D) else Color.White)
+                        SouqReelAction(SouqIcons.Chat, reel.optLong("comment_count").toString(), onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.reelComments(context, reelId) }; if (result.ok) { comments = JSONArray(result.body); commentsFor = reelId } else uploadMessage = uiText(language, "تعذر تحميل التعليقات", "Could not load comments", "نەتوانرا لێدوانەکان بار بکرێن") } })
+                        SouqReelAction(if (savedByMe) SouqIcons.BookmarkFilled else SouqIcons.Bookmark, "", onClick = { scope.launch { withContext(Dispatchers.IO) { ApiClient.saveReel(context, reelId, !reel.optBoolean("saved_by_me")) }; onRefresh() } }, tint = if (savedByMe) SouqPalette.Copper else Color.White)
+                        SouqReelAction(SouqIcons.Share, "", onClick = {
+                            val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, uiText(language, "شاهد هذا الفيديو على GLOBAL SOUQ: $videoUrl", "Watch this video on GLOBAL SOUQ: $videoUrl", "ئەم ڤیدیۆیە ببینە لە GLOBAL SOUQ: $videoUrl"))
+                            try { context.startActivity(Intent.createChooser(intent, uiText(language, "مشاركة الفيديو", "Share video", "هاوبەشکردنی ڤیدیۆ"))); scope.launch { withContext(Dispatchers.IO) { ApiClient.shareReel(context, reelId) } } } catch (_: Exception) { uploadMessage = uiText(language, "تعذرت المشاركة", "Could not share", "نەتوانرا هاوبەش بکرێت") }
+                        })
+                        val railStoreId = reel.optString("store_id").takeIf { it.isNotBlank() && it != "null" }
+                        if (railStoreId != null) SouqReelAction(SouqIcons.Store, "", onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.storeReels(context, railStoreId) }; if (result.ok) { storeReels = JSONArray(result.body); storeTitle = uiText(language, "فيديوهات المتجر", "Store videos", "ڤیدیۆکانی فرۆشگا") } else uploadMessage = uiText(language, "تعذر تحميل فيديوهات المتجر", "Could not load store videos", "نەتوانرا ڤیدیۆکانی فرۆشگا بار بکرێن") } })
+                        SouqReelAction(SouqIcons.Flag, "", onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.reportReel(context, reelId, "other") }; uploadMessage = if (result.ok) uiText(language, "تم إرسال البلاغ", "Report submitted", "ڕاپۆرت نێردرا") else uiText(language, "تعذر إرسال البلاغ", "Could not submit the report", "نەتوانرا ڕاپۆرت بنێردرێت") } })
                     }
                 }
                 LaunchedEffect(isCurrent, reelId) { if (isCurrent) withContext(Dispatchers.IO) { ApiClient.viewReel(context, reelId) } }
             }
         }
-    }
-    if (commentsFor != null) AlertDialog(onDismissRequest = { commentsFor = null }, title = { Text("التعليقات والردود") }, text = {
-        Column {
-            LazyColumn(Modifier.heightIn(max = 300.dp)) { items(comments.length()) { index -> val item = comments.optJSONObject(index) ?: JSONObject(); Text("${item.optString("body")}  •  ${item.optString("created_at")}", modifier = Modifier.padding(vertical = 5.dp)); TextButton(onClick = { replyParentId = item.optString("id"); commentDraft = "@${item.optString("user_id")} " }) { Text("رد") } } }
-            OutlinedTextField(value = commentDraft, onValueChange = { commentDraft = it }, label = { Text("اكتب تعليقاً أو رداً") })
+        if (pageCount > 0) Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(width = 4.dp, height = 22.dp).clip(RoundedCornerShape(50)).background(SouqAccentGradient))
+                Text("Reels", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SouqReelAction(SouqIcons.Bookmark, "", onClick = { scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.savedReels(context) }; if (result.ok) { storeReels = JSONArray(result.body); storeTitle = uiText(language, "الفيديوهات المحفوظة", "Saved videos", "ڤیدیۆ پاشەکەوتکراوەکان") } else uploadMessage = uiText(language, "تعذر تحميل المحفوظات", "Could not load saved items", "نەتوانرا پاشەکەوتکراوەکان بار بکرێن") } })
+                SouqReelAction(SouqIcons.Plus, "", onClick = { composerOpen = true })
+            }
         }
-    }, confirmButton = { TextButton(onClick = { val id = commentsFor ?: return@TextButton; scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.replyReelComment(context, id, replyParentId, commentDraft) }; if (result.ok) { commentDraft = ""; replyParentId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.reelComments(context, id) }; if (refreshed.ok) comments = JSONArray(refreshed.body) } else uploadMessage = "تعذر نشر التعليق" } }) { Text("نشر") } }, dismissButton = { TextButton(onClick = { commentsFor = null }) { Text("إغلاق") } })
-    if (storeReels != null) StoreReelsDialog(storeTitle, storeReels!!, onDismiss = { storeReels = null })
+    }
+    if (composerOpen) androidx.compose.ui.window.Dialog(onDismissRequest = { composerOpen = false }) {
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 600.dp).verticalScroll(rememberScrollState()).padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(width = 4.dp, height = 32.dp).clip(RoundedCornerShape(50)).background(SouqAccentGradient))
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(uiText(language, "نشر فيديو جديد", "Publish a new video", "بڵاوکردنەوەی ڤیدیۆی نوێ"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(uiText(language, "مدة الفيديو من ثانية إلى 3 دقائق", "Video length: 1 second to 3 minutes", "درێژی ڤیدیۆ لە ١ چرکە بۆ ٣ خولەک"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)).border(1.dp, if (videoUri != null) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(16.dp)).clickable { videoPicker.launch("video/*") }.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(SouqIcons.Reels, null, Modifier.size(20.dp), tint = if (videoUri != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column {
+                        Text(uiText(language, "اختيار فيديو", "Pick video", "هەڵبژاردنی ڤیدیۆ"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Text(if (videoUri == null) uiText(language, "لم يُختبر بعد", "Not selected yet", "هێشتا هەڵنەبژێردرا") else uiText(language, "تم الاختيار ✓", "Selected ✓", "هەڵبژێردرا ✓"), style = MaterialTheme.typography.labelSmall, color = if (videoUri != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)).border(1.dp, if (coverUri != null) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(16.dp)).clickable { coverPicker.launch("image/*") }.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Icon(Icons.Default.Image, null, Modifier.size(20.dp), tint = if (coverUri != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column {
+                        Text(uiText(language, "صورة الغلاف", "Cover image", "وێنەی بەرگ"), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+                        Text(if (coverUri == null) uiText(language, "اختيارية", "Optional", "ئارەزوومەندانە") else uiText(language, "تم الاختيار ✓", "Selected ✓", "هەڵبژێردرا ✓"), style = MaterialTheme.typography.labelSmall, color = if (coverUri != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        OutlinedTextField(value = caption, onValueChange = { caption = it.take(2200) }, modifier = Modifier.fillMaxWidth(), singleLine = true, label = { Text(uiText(language, "وصف الفيديو", "Video caption", "وەسفی ڤیدیۆ")) })
+        if (isSeller) {
+        OutlinedTextField(value=reelProductQuery,onValueChange={reelProductQuery=it},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(uiText(language, "اربط منتجاً بالفيديو (اختياري)", "Link a product to the video (optional)", "بەرهەمێک بە ڤیدیۆکەوە ببەستە (ئارەزوومەندانە)"))},placeholder={Text(uiText(language, "ابحث عن المنتج الذي يظهر في الفيديو", "Search for the product shown in the video", "بگەڕێ بۆ ئەو بەرهەمەی لە ڤیدیۆکەدا دەردەکەوێت"))})
+        OutlinedTextField(value=reelProductCurrency,onValueChange={reelProductCurrency=it.filter(Char::isLetter).uppercase().take(3)},modifier=Modifier.fillMaxWidth(),singleLine=true,label={Text(uiText(language, "عملة المنتج (ISO، مثال EUR أو USD)", "Product currency (ISO, e.g. EUR or USD)", "دراوی بەرهەم (ISO، بۆ نموونە EUR یان USD)"))})
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            TextButton(enabled=reelProductQuery.trim().length>=2,onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.smartSearch(context,reelProductQuery.trim(),locale="ar",currency=reelProductCurrency)}; if(r.ok)try{reelProductResults=JSONObject(r.body).optJSONArray("products")?:JSONArray()}catch(_:Exception){uploadMessage=uiText(language, "استجابة البحث غير صالحة", "Invalid search response", "وەڵامی گەڕان نادروستە")}else uploadMessage=uiText(language, "تعذر البحث عن المنتج", "Could not search for the product", "نەتوانرا بگەڕێیت بۆ بەرهەم") }}) { Text(uiText(language, "بحث عن منتج", "Find product", "گەڕان بۆ بەرهەم")) }
+            if(selectedReelProductId.isNotBlank()) Text(uiText(language, "تم اختيار: $selectedReelProductTitle", "Selected: $selectedReelProductTitle", "هەڵبژێردرا: $selectedReelProductTitle"),style=MaterialTheme.typography.labelSmall)
+        }
+        val ownedStoreIds=(0 until myStores.length()).mapNotNull{myStores.optJSONObject(it)?.takeIf{store->store.optString("member_role") in setOf("owner","manager","catalog_manager")}?.optString("store_id")}.toSet()
+        val visibleReelProducts=(0 until reelProductResults.length()).mapNotNull{reelProductResults.optJSONObject(it)}.filter{product->val store=product.optString("store_id");if(selectedStoreId.isNotBlank())store==selectedStoreId else store in ownedStoreIds}.take(4)
+        visibleReelProducts.forEach { product -> Row(Modifier.fillMaxWidth().clickable { selectedReelProductId=product.optString("product_id"); selectedReelProductTitle=product.optString("title"); reelProductResults=JSONArray() }.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){ Text(product.optString("title"),modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall); TextButton(onClick={selectedReelProductId=product.optString("product_id");selectedReelProductTitle=product.optString("title");reelProductResults=JSONArray()}){Text(uiText(language, "اختيار", "Select", "هەڵبژاردن"))} } }
+        if(reelProductResults.length()>0&&visibleReelProducts.isEmpty())Text(uiText(language, "لا توجد نتائج من متجرك الذي اخترته أو من متاجرك التي تملك صلاحية إدارتها.", "No results from the selected store or from stores you manage.", "هیچ ئەنجامێک نییە لەو فرۆشگایەی هەڵتبژاردووە یان لەو فرۆشگانەی بەڕێوەی دەبەیت."),style=MaterialTheme.typography.labelSmall)
+        if(selectedReelProductId.isNotBlank()) TextButton(onClick={selectedReelProductId="";selectedReelProductTitle=""}){Text(uiText(language, "إزالة المنتج المرتبط", "Remove linked product", "لابردنی بەرهەمی بەستراو"))}
+
+        Box {
+            TextButton(onClick = { storeMenuExpanded = true }) { Text(if (selectedStoreId.isBlank()) uiText(language, "النشر على الحساب الشخصي ▾", "Publish to personal account ▾", "بڵاوکردنەوە لە هەژماری کەسی ▾") else uiText(language, "النشر على المتجر المحدد ▾", "Publish to selected store ▾", "بڵاوکردنەوە لە فرۆشگای دیاریکراو ▾")) }
+            DropdownMenu(expanded = storeMenuExpanded, onDismissRequest = { storeMenuExpanded = false }) {
+                DropdownMenuItem(text = { Text(uiText(language, "حساب شخصي", "Personal account", "هەژماری کەسی")) }, onClick = { selectedStoreId = ""; storeMenuExpanded = false })
+                (0 until myStores.length()).forEach { index ->
+                    val store = myStores.optJSONObject(index) ?: JSONObject()
+                    if (store.optString("approval_status") == "approved" && store.optString("member_role") in setOf("owner", "manager", "catalog_manager")) {
+                        DropdownMenuItem(text = { Text(store.optString("name")) }, onClick = { selectedStoreId = store.optString("store_id"); storeMenuExpanded = false })
+                    }
+                }
+            }
+        }
+        }
+        Button(enabled = videoUri != null && !uploading, onClick = {
+                val selectedVideo = videoUri ?: return@Button
+                scope.launch {
+                    uploading = true; uploadMessage = uiText(language, "جارٍ رفع الفيديو...", "Uploading video...", "بارکردنی ڤیدیۆ...")
+                    val videoResult = withContext(Dispatchers.IO) { ApiClient.uploadReelMedia(context, selectedVideo, "video") }
+                    if (!videoResult.ok) { uploadMessage = uiText(language, "فشل رفع الفيديو: ${videoResult.body}", "Video upload failed: ${videoResult.body}", "بارکردنی ڤیدیۆ سەرکەوتوو نەبوو: ${videoResult.body}"); uploading = false; return@launch }
+                    val videoJson = try { JSONObject(videoResult.body) } catch (_: Exception) { JSONObject() }
+                    var coverUrl: String? = videoJson.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" }
+                    val selectedCover = coverUri
+                    if (selectedCover != null) {
+                        uploadMessage = uiText(language, "جارٍ رفع صورة الغلاف...", "Uploading cover image...", "بارکردنی وێنەی بەرگ...")
+                        val coverResult = withContext(Dispatchers.IO) { ApiClient.uploadReelMedia(context, selectedCover, "image") }
+                        if (!coverResult.ok) { uploadMessage = uiText(language, "تم رفع الفيديو لكن فشل الغلاف: ${coverResult.body}", "Video uploaded but the cover failed: ${coverResult.body}", "ڤیدیۆ بارکرا بەڵام بەرگ سەرکەوتوو نەبوو: ${coverResult.body}"); uploading = false; return@launch }
+                        val coverJson = JSONObject(coverResult.body)
+                        coverUrl = coverJson.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" } ?: coverJson.optString("url").takeIf { it.isNotBlank() }
+                    }
+                    val duration = withContext(Dispatchers.IO) {
+                        val retriever = MediaMetadataRetriever()
+                        try { retriever.setDataSource(context, selectedVideo); (retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) } catch (_: Exception) { 0L } finally { try { retriever.release() } catch (_: Exception) {} }
+                    }
+                    if (duration !in 1000L..180000L) { uploadMessage = uiText(language, "مدة الفيديو يجب أن تكون بين ثانية و3 دقائق.", "Video length must be between 1 second and 3 minutes.", "درێژی ڤیدیۆ دەبێت لە نێوان ١ چرکە و ٣ خولەک بێت."); uploading = false; return@launch }
+                    val created = withContext(Dispatchers.IO) { ApiClient.createReel(context, videoJson.optString("url"), coverUrl, caption, duration, storeId=selectedStoreId.takeIf { it.isNotBlank() }, topicTags=Regex("#([A-Za-z0-9_]{2,32})").findAll(caption).map { it.groupValues[1].lowercase() }.distinct().take(12).toList()) }
+                    uploadMessage = if (created.ok) uiText(language, "تم نشر الفيديو بنجاح", "Video published successfully", "ڤیدیۆ بە سەرکەوتوویی بڵاوکرایەوە") else uiText(language, "فشل نشر الفيديو: ${created.body}", "Could not publish the video: ${created.body}", "نەتوانرا ڤیدیۆ بڵاو بکرێتەوە: ${created.body}")
+                    if (created.ok) {
+                        val newReelId=try{JSONObject(created.body).optString("id")}catch(_:Exception){""}
+                        if(newReelId.isNotBlank() && selectedReelProductId.isNotBlank()){
+                            val linked=withContext(Dispatchers.IO){ApiClient.linkReelProduct(context,newReelId,selectedReelProductId,reelProductCurrency)}
+                            uploadMessage=if(linked.ok) uiText(language, "تم نشر الفيديو وربط المنتج به؛ يمكن الشراء من داخل الفيديو.", "Video published and product linked — buyers can purchase from the video.", "ڤیدیۆ بڵاوکرایەوە و بەرهەم پەیوەست کرا؛ دەتوانرێت لە ناو ڤیدیۆکە بکڕدرێت.") else uiText(language, "نُشر الفيديو لكن تعذر ربط المنتج: ${linked.body}", "Video published but linking the product failed: ${linked.body}", "ڤیدیۆ بڵاوکرایەوە بەڵام بەستنەوەی بەرهەم سەرکەوتوو نەبوو: ${linked.body}")
+                        }
+                        caption = ""; videoUri = null; coverUri = null; selectedReelProductId="";selectedReelProductTitle="";reelProductQuery=""; onRefresh()
+                    }
+                    uploading = false
+                }
+        }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) {
+            if (uploading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            Spacer(Modifier.width(8.dp))
+            Text(if (uploading) uiText(language, "جارٍ النشر…", "Publishing…", "بڵاوکردنەوە...") else uiText(language, "نشر الفيديو", "Publish video", "بڵاوکردنەوەی ڤیدیۆ"), fontWeight = FontWeight.Bold)
+        }
+        if (uploadMessage.isNotBlank()) Text(uploadMessage, style = MaterialTheme.typography.labelSmall)
+                TextButton(onClick = { composerOpen = false }) { Text(uiText(language, "إغلاق", "Close", "داخستن")) }
+            }
+        }
+    }
+    if (commentsFor != null) AlertDialog(shape = RoundedCornerShape(28.dp), onDismissRequest = { commentsFor = null }, title = { val language = LocalContext.current.getSharedPreferences("gsq_settings", android.content.Context.MODE_PRIVATE).getString("language", "ar") ?: "ar"; Text(uiText(language, "التعليقات والردود", "Comments and replies", "لێدوان و وەڵامەکان")) }, text = {
+        Column {
+            LazyColumn(Modifier.heightIn(max = 300.dp)) { items(comments.length()) { index -> val item = comments.optJSONObject(index) ?: JSONObject(); Text("${item.optString("body")}  •  ${item.optString("created_at")}", modifier = Modifier.padding(vertical = 5.dp)); TextButton(onClick = { replyParentId = item.optString("id"); commentDraft = "@${item.optString("user_id")} " }) { Text(uiText(language, "رد", "Reply", "وەڵام")) } } }
+            OutlinedTextField(value = commentDraft, onValueChange = { commentDraft = it }, label = { Text(uiText(language, "اكتب تعليقاً أو رداً", "Write a comment or reply", "لێدوان یان وەڵام بنووسە")) })
+        }
+    }, confirmButton = { TextButton(onClick = { val id = commentsFor ?: return@TextButton; scope.launch { val result = withContext(Dispatchers.IO) { ApiClient.replyReelComment(context, id, replyParentId, commentDraft) }; if (result.ok) { commentDraft = ""; replyParentId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.reelComments(context, id) }; if (refreshed.ok) comments = JSONArray(refreshed.body) } else uploadMessage = uiText(language, "تعذر نشر التعليق", "Could not post the comment", "نەتوانرا لێدوان بڵاو بکرێتەوە") } }) { Text(uiText(language, "نشر", "Publish", "بڵاوکردنەوە")) } }, dismissButton = { TextButton(onClick = { commentsFor = null }) { Text(uiText(language, "إغلاق", "Close", "داخستن")) } })
+    storeReels?.let { StoreReelsDialog(storeTitle, it, onDismiss = { storeReels = null }) }
 }
 
 @Composable
 private fun StoreReelsDialog(title: String, reels: JSONArray, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val language = context.getSharedPreferences("gsq_settings", android.content.Context.MODE_PRIVATE).getString("language", "ar") ?: "ar"
     val pager = rememberPagerState(pageCount = { reels.length().coerceAtLeast(1) })
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().fillMaxHeight(0.92f), shape = RoundedCornerShape(18.dp), color = Color.Black) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = onDismiss) { Text("إغلاق") }
+                    TextButton(onClick = onDismiss) { Text(uiText(language, "إغلاق", "Close", "داخستن"), color = Color.White) }
                 }
-                if (reels.length() == 0) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text("لا توجد فيديوهات لهذا المتجر", color = Color.White) }
+                if (reels.length() == 0) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { Text(uiText(language, "لا توجد فيديوهات لهذا المتجر", "No videos for this store", "هیچ ڤیدیۆیک بۆ ئەم فرۆشگایە نییە"), color = Color.White) }
                 else VerticalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
                     val item = reels.optJSONObject(page) ?: JSONObject()
                     val url = ApiClient.resolveReelMediaUrl(context, item.optString("video_url"))
@@ -2143,10 +3291,10 @@ private fun CommerceToolsScreen(language: String, onNavigate: (Screen) -> Unit) 
         try {
             val lm=context.getSystemService(android.content.Context.LOCATION_SERVICE) as LocationManager
             val location=if(ContextCompat.checkSelfPermission(context,Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED) lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)?:lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) else lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            if(location!=null){latitude=location.latitude.toString();longitude=location.longitude.toString();status="تم تحديد موقع الجهاز محلياً. لن نخزن إحداثياتك في الملف الشخصي."}else status="لم يتوفر موقع حديث؛ أدخل الإحداثيات يدوياً أو فعّل GPS ثم أعد المحاولة."
-        }catch(_:SecurityException){status="لم يتم منح إذن الموقع."}catch(_:Exception){status="تعذر قراءة الموقع من الجهاز."}
+            if(location!=null){latitude=location.latitude.toString();longitude=location.longitude.toString();status=uiText(language, "تم تحديد موقع الجهاز محلياً. لن نخزن إحداثياتك في الملف الشخصي.", "Device location detected locally. Your coordinates are never stored on your profile.", "شوێنی ئامێر بە شێوەی خۆجێیی دیاریکرا. هەرگیز کۆئۆردیناتەکانت لە پرۆفایلەکەت پاشەکەوت ناکرێن.")}else status=uiText(language, "لم يتوفر موقع حديث؛ أدخل الإحداثيات يدوياً أو فعّل GPS ثم أعد المحاولة.", "No recent location available. Enter coordinates manually or enable GPS and try again.", "هیچ شوێنێکی نوێ بەردەست نییە. کۆئۆردیناتەکان بە دەستی بنووسە یان GPS چالاک بکە و دووبارە هەوڵ بدە.")
+        }catch(_:SecurityException){status=uiText(language, "لم يتم منح إذن الموقع.", "Location permission was not granted.", "مۆڵەتی شوێن نەدرا.")}catch(_:Exception){status=uiText(language, "تعذر قراءة الموقع من الجهاز.", "Could not read the location from the device.", "نەتوانرا شوێن لە ئامێرەکە بخوێنرێتەوە.")}
     }
-    val locationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){grants->if(grants[Manifest.permission.ACCESS_FINE_LOCATION]==true||grants[Manifest.permission.ACCESS_COARSE_LOCATION]==true)readLastLocation()else status="رفضت إذن الموقع؛ يمكنك إدخال الإحداثيات يدوياً."}
+    val locationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()){grants->if(grants[Manifest.permission.ACCESS_FINE_LOCATION]==true||grants[Manifest.permission.ACCESS_COARSE_LOCATION]==true)readLastLocation()else status=uiText(language, "رفضت إذن الموقع؛ يمكنك إدخال الإحداثيات يدوياً.", "Location permission denied — you can enter coordinates manually.", "مۆڵەتی شوێن ڕەتکرایەوە؛ دەتوانیت کۆئۆردیناتەکان بە دەستی بنووسیت.")}
     LaunchedEffect(Unit){
         loadAlerts()
         val ordersResult=withContext(Dispatchers.IO){ApiClient.ordersView(context)}
@@ -2156,107 +3304,1126 @@ private fun CommerceToolsScreen(language: String, onNavigate: (Screen) -> Unit) 
         Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) { Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){Text(uiText(language,"اكتشف حولك بخصوصية","Discover nearby, privately","ب نهێنی لە دەوروبەرت بدۆزەرەوە"),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge);Text(uiText(language,"الموقع يستخدم لطلب البحث فقط ولا يُنشر على ملفك الشخصي.","Your coordinates are used only for this search and are not published on your profile.","شوێنەکەت تەنها بۆ گەڕان بەکاردێت و لە پرۆفایلت بڵاو ناکرێتەوە."),style=MaterialTheme.typography.bodySmall)} }
         Text(uiText(language,"المنتجات القريبة منك","Products near you","بەرهەمەکانی نزیکت"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(value=latitude,onValueChange={latitude=it},modifier=Modifier.weight(1f),label={Text("Latitude")},singleLine=true);OutlinedTextField(value=longitude,onValueChange={longitude=it},modifier=Modifier.weight(1f),label={Text("Longitude")},singleLine=true)}
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(value=radius,onValueChange={radius=it.filter(Char::isDigit).take(3)},modifier=Modifier.weight(1f),label={Text(uiText(language,"النطاق بالكيلومتر","Radius (km)","مەودا بە کیلۆمەتر"))},singleLine=true);TextButton(onClick={locationPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))}){Text(uiText(language,"تحديد موقعي","Use my location","شوێنی من"))};Button(enabled=!busy&&latitude.toDoubleOrNull()!=null&&longitude.toDoubleOrNull()!=null,onClick={scope.launch{busy=true;val selectedRadius=radius.toIntOrNull()?.coerceIn(1,200)?:25;val r=withContext(Dispatchers.IO){ApiClient.nearbyProducts(context,latitude.toDouble(),longitude.toDouble(),selectedRadius)};val local=withContext(Dispatchers.IO){ApiClient.localDiscovery(context,latitude.toDouble(),longitude.toDouble(),selectedRadius)};busy=false;if(r.ok)try{nearby=JSONArray(r.body);status="تم العثور على ${nearby.length()} منتج قريب."}catch(_:Exception){status="استجابة المنتجات القريبة غير صالحة."}else status="تعذر البحث: ${r.body}";if(local.ok)try{val data=JSONObject(local.body);nearbyStores=data.optJSONArray("stores")?:JSONArray();nearbyRepairs=data.optJSONArray("repair_services")?:JSONArray();localOffers=data.optJSONArray("local_offers")?:JSONArray()}catch(_:Exception){status="تعذر قراءة المتاجر والخدمات والعروض المحلية."}}}){Text(uiText(language,"بحث","Search","گەڕان"))}}
-        (0 until nearby.length()).forEach{idx->val item=nearby.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){val nearbyImage=item.optString("media_url");if(nearbyImage.startsWith("https://"))AsyncImage(model=nearbyImage,contentDescription=item.optString("title"),modifier=Modifier.fillMaxWidth().height(130.dp),contentScale=ContentScale.Crop);Text(item.optString("title"),fontWeight=FontWeight.Bold);Text("${item.optString("store_name")} • ${item.optString("distance_km")} km • ${item.optLong("price_minor")} ${item.optString("currency_code")}",style=MaterialTheme.typography.bodySmall);Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.addToCart(context,item.optString("product_id"),item.optString("currency_code"),1)};if(r.ok)onNavigate(Screen.CART)else status="تعذرت إضافة المنتج للسلة: ${r.body}"}}){Text("أضف للسلة")};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.createPriceAlert(context,item.optString("product_id"),item.optString("currency_code"))};status=if(r.ok)"تم تفعيل تنبيه انخفاض السعر." else "تعذر تفعيل التنبيه: ${r.body}";loadAlerts()}}){Text("نبّهني عند انخفاض السعر")}}}}}
-        if(nearbyStores.length()>0){Text("المتاجر القريبة",fontWeight=FontWeight.Bold);(0 until nearbyStores.length()).forEach{idx->val store=nearbyStores.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Store,null,tint=MaterialTheme.colorScheme.primary);Spacer(Modifier.width(8.dp));Column(Modifier.weight(1f)){Text(store.optString("name"),fontWeight=FontWeight.SemiBold);Text("${store.optString("store_type")} • ${store.optString("distance_km")} km • ${store.optString("verification_status")}",style=MaterialTheme.typography.bodySmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.startConversation(context,store.optString("store_id"),"استفسار عن متجر قريب")};if(r.ok)onNavigate(Screen.CHATS)else status="تعذرت مراسلة المتجر: ${r.body}"}}){Text("مراسلة")}}}}}
-        if(nearbyRepairs.length()>0){Text("خدمات الصيانة القريبة",fontWeight=FontWeight.Bold);(0 until nearbyRepairs.length()).forEach{idx->val repair=nearbyRepairs.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Build,null,tint=MaterialTheme.colorScheme.secondary);Spacer(Modifier.width(8.dp));Column(Modifier.weight(1f)){Text(repair.optString("name"),fontWeight=FontWeight.SemiBold);Text("${repair.optString("store_type")} • ${repair.optString("distance_km")} km",style=MaterialTheme.typography.bodySmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.startConversation(context,repair.optString("store_id"),"طلب خدمة صيانة")};if(r.ok)onNavigate(Screen.CHATS)else status="تعذرت مراسلة مركز الصيانة: ${r.body}"}}){Text("طلب خدمة")}}}}}
-        if(localOffers.length()>0){Text("العروض المحلية",fontWeight=FontWeight.Bold);(0 until localOffers.length()).forEach{idx->val offer=localOffers.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.tertiaryContainer)){Column(Modifier.padding(12.dp)){Text(offer.optString("title"),fontWeight=FontWeight.Bold);Text("${offer.optString("store_name")} • ${offer.optString("distance_km")} km",style=MaterialTheme.typography.labelSmall);Text(offer.optString("description"),style=MaterialTheme.typography.bodySmall);if(offer.optString("product_title").isNotBlank()&&offer.optString("product_title")!="null")Text("المنتج: ${offer.optString("product_title")}",style=MaterialTheme.typography.bodySmall);TextButton(onClick={scope.launch{val productId=offer.optString("product_id");if(productId.isNotBlank()&&productId!="null"){val p=withContext(Dispatchers.IO){ApiClient.publicProduct(context,productId)};if(p.ok){val product=JSONObject(p.body);val price=product.optJSONObject("price")?:JSONObject();val add=withContext(Dispatchers.IO){ApiClient.addToCart(context,productId,price.optString("currency_code"),1)};if(add.ok)onNavigate(Screen.CART)else status="تعذرت إضافة المنتج من العرض: ${add.body}"}else status="المنتج لم يعد متاحاً."}else{val chat=withContext(Dispatchers.IO){ApiClient.startConversation(context,offer.optString("store_id"),"استفسار عن عرض محلي")};if(chat.ok)onNavigate(Screen.CHATS)else status="تعذرت مراسلة المتجر."}}}){Text(if(offer.optString("product_id").isNotBlank()&&offer.optString("product_id")!="null")"أضف المنتج للسلة" else "استفسر عن العرض")}}}}}
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(value=radius,onValueChange={radius=it.filter(Char::isDigit).take(3)},modifier=Modifier.weight(1f),label={Text(uiText(language,"النطاق بالكيلومتر","Radius (km)","مەودا بە کیلۆمەتر"))},singleLine=true);TextButton(onClick={locationPermission.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION,Manifest.permission.ACCESS_FINE_LOCATION))}){Text(uiText(language,"تحديد موقعي","Use my location","شوێنی من"))};Button(enabled=!busy&&latitude.toDoubleOrNull()!=null&&longitude.toDoubleOrNull()!=null,onClick={scope.launch{busy=true;val selectedRadius=radius.toIntOrNull()?.coerceIn(1,200)?:25;val r=withContext(Dispatchers.IO){ApiClient.nearbyProducts(context,latitude.toDouble(),longitude.toDouble(),selectedRadius)};val local=withContext(Dispatchers.IO){ApiClient.localDiscovery(context,latitude.toDouble(),longitude.toDouble(),selectedRadius)};busy=false;if(r.ok)try{nearby=JSONArray(r.body);status=uiText(language, "تم العثور على ${nearby.length()} منتج قريب.", "Found ${nearby.length()} nearby products.", "${nearby.length()} بەرهەمی نزیک دۆزرایەوە.")}catch(_:Exception){status=uiText(language, "استجابة المنتجات القريبة غير صالحة.", "Invalid nearby products response.", "وەڵامی بەرهەمە نزیکەکان نادروستە.")}else status=uiText(language, "تعذر البحث: ${r.body}", "Search failed: ${r.body}", "گەڕان سەرکەوتوو نەبوو: ${r.body}");if(local.ok)try{val data=JSONObject(local.body);nearbyStores=data.optJSONArray("stores")?:JSONArray();nearbyRepairs=data.optJSONArray("repair_services")?:JSONArray();localOffers=data.optJSONArray("local_offers")?:JSONArray()}catch(_:Exception){status=uiText(language, "تعذر قراءة المتاجر والخدمات والعروض المحلية.", "Could not read nearby stores, services and local offers.", "نەتوانرا فرۆشگا و خزمەتگوزاری و پێشکەشکردنە خۆجێییەکان بخوێنرێنەوە.")}}}){Text(uiText(language,"بحث","Search","گەڕان"))}}
+        (0 until nearby.length()).forEach{idx->val item=nearby.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){val nearbyImage=item.optString("media_url");if(nearbyImage.startsWith("https://"))AsyncImage(model=nearbyImage,contentDescription=item.optString("title"),modifier=Modifier.fillMaxWidth().height(130.dp),contentScale=ContentScale.Crop);Text(item.optString("title"),fontWeight=FontWeight.Bold);Text("${item.optString("store_name")} • ${item.optString("distance_km")} km • ${item.optLong("price_minor")} ${item.optString("currency_code")}",style=MaterialTheme.typography.bodySmall);Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.addToCart(context,item.optString("product_id"),item.optString("currency_code"),1)};if(r.ok)onNavigate(Screen.CART)else status=uiText(language, "تعذرت إضافة المنتج للسلة: ${r.body}", "Could not add the product to cart: ${r.body}", "نەتوانرا بەرهەم زیاد بکرێت بۆ سەبەتە: ${r.body}")}}){Text(uiText(language, "أضف للسلة", "Add to cart", "زیادکردن بۆ سەبەتە"))};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.createPriceAlert(context,item.optString("product_id"),item.optString("currency_code"))};status=if(r.ok)uiText(language, "تم تفعيل تنبيه انخفاض السعر.", "Price-drop alert enabled.", "ئاگادارکردنەوەی کەمبوونی نرخ چالاک کرا.") else uiText(language, "تعذر تفعيل التنبيه: ${r.body}", "Could not enable the alert: ${r.body}", "نەتوانرا ئاگادارکردنەوە چالاک بکرێت: ${r.body}");loadAlerts()}}){Text(uiText(language, "نبّهني عند انخفاض السعر", "Alert me on price drop", "ئاگادارم بکەرەوە بە کەمبوونی نرخ"))}}}}}
+        if(nearbyStores.length()>0){Text(uiText(language, "المتاجر القريبة", "Nearby stores", "فرۆشگاکانی نزیک"),fontWeight=FontWeight.Bold);(0 until nearbyStores.length()).forEach{idx->val store=nearbyStores.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Store,null,tint=MaterialTheme.colorScheme.primary);Spacer(Modifier.width(8.dp));Column(Modifier.weight(1f)){Text(store.optString("name"),fontWeight=FontWeight.SemiBold);Text("${store.optString("store_type")} • ${store.optString("distance_km")} km • ${store.optString("verification_status")}",style=MaterialTheme.typography.bodySmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.startConversation(context,store.optString("store_id"),uiText(language, "استفسار عن متجر قريب", "Inquiry about a nearby store", "پرسیار دەربارەی فرۆشگایەکی نزیک"))};if(r.ok)onNavigate(Screen.CHATS)else status=uiText(language, "تعذرت مراسلة المتجر: ${r.body}", "Could not message the store: ${r.body}", "نەتوانرا پەیام بۆ فرۆشگا بنێردرێت: ${r.body}")}}){Text(uiText(language, "مراسلة", "Message", "پەیام"))}}}}}
+        if(nearbyRepairs.length()>0){Text(uiText(language, "خدمات الصيانة القريبة", "Nearby repair services", "خزمەتگوزاری چاککردنی نزیک"),fontWeight=FontWeight.Bold);(0 until nearbyRepairs.length()).forEach{idx->val repair=nearbyRepairs.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.Build,null,tint=MaterialTheme.colorScheme.secondary);Spacer(Modifier.width(8.dp));Column(Modifier.weight(1f)){Text(repair.optString("name"),fontWeight=FontWeight.SemiBold);Text("${repair.optString("store_type")} • ${repair.optString("distance_km")} km",style=MaterialTheme.typography.bodySmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.startConversation(context,repair.optString("store_id"),uiText(language, "طلب خدمة صيانة", "Repair service request", "داواکاری خزمەتگوزاری چاککردن"))};if(r.ok)onNavigate(Screen.CHATS)else status=uiText(language, "تعذرت مراسلة مركز الصيانة: ${r.body}", "Could not message the repair centre: ${r.body}", "نەتوانرا پەیام بۆ ناوەندی چاککردن بنێردرێت: ${r.body}")}}){Text(uiText(language, "طلب خدمة", "Request service", "داواکاری خزمەتگوزاری"))}}}}}
+        if(localOffers.length()>0){Text(uiText(language, "العروض المحلية", "Local offers", "پێشکەشکردنە خۆجێییەکان"),fontWeight=FontWeight.Bold);(0 until localOffers.length()).forEach{idx->val offer=localOffers.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.tertiaryContainer)){Column(Modifier.padding(12.dp)){Text(offer.optString("title"),fontWeight=FontWeight.Bold);Text("${offer.optString("store_name")} • ${offer.optString("distance_km")} km",style=MaterialTheme.typography.labelSmall);Text(offer.optString("description"),style=MaterialTheme.typography.bodySmall);if(offer.optString("product_title").isNotBlank()&&offer.optString("product_title")!="null")Text(uiText(language, "المنتج: ${offer.optString("product_title")}", "Product: ${offer.optString("product_title")}", "بەرهەم: ${offer.optString("product_title")}"),style=MaterialTheme.typography.bodySmall);TextButton(onClick={scope.launch{val productId=offer.optString("product_id");if(productId.isNotBlank()&&productId!="null"){val p=withContext(Dispatchers.IO){ApiClient.publicProduct(context,productId)};if(p.ok){val product=JSONObject(p.body);val price=product.optJSONObject("price")?:JSONObject();val add=withContext(Dispatchers.IO){ApiClient.addToCart(context,productId,price.optString("currency_code"),1)};if(add.ok)onNavigate(Screen.CART)else status=uiText(language, "تعذرت إضافة المنتج من العرض: ${add.body}", "Could not add the offer product: ${add.body}", "نەتوانرا بەرهەمی پێشکەشکردن زیاد بکرێت: ${add.body}")}else status=uiText(language, "المنتج لم يعد متاحاً.", "The product is no longer available.", "بەرهەم چیتر بەردەست نییە.")}else{val chat=withContext(Dispatchers.IO){ApiClient.startConversation(context,offer.optString("store_id"),uiText(language, "استفسار عن عرض محلي", "Inquiry about a local offer", "پرسیار دەربارەی پێشکەشکردنێکی خۆجێیی"))};if(chat.ok)onNavigate(Screen.CHATS)else status=uiText(language, "تعذرت مراسلة المتجر.", "Could not message the store.", "نەتوانرا پەیام بۆ فرۆشگا بنێردرێت.")}}}){Text(if(offer.optString("product_id").isNotBlank()&&offer.optString("product_id")!="null")uiText(language, "أضف المنتج للسلة", "Add product to cart", "زیادکردنی بەرهەم بۆ سەبەتە") else uiText(language, "استفسر عن العرض", "Ask about the offer", "پرسیار لەبارەی پێشکەشکردنەکە"))}}}}}
 
         HorizontalDivider()
         Text(uiText(language,"مقارنة المنتجات","Compare products","بەراوردی بەرهەمەکان"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
         OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth(),label={Text(uiText(language,"ابحث عن منتج","Search products","بەدوای بەرهەمدا بگەڕێ"))},singleLine=true)
-        OutlinedTextField(value=searchCurrency,onValueChange={searchCurrency=it.filter(Char::isLetter).uppercase().take(3)},modifier=Modifier.fillMaxWidth(),label={Text("عملة البحث (EUR / USD / GBP)")},singleLine=true)
-        Button(enabled=query.trim().length>=2&&searchCurrency.length==3,onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.smartSearch(context,query.trim(),locale=language,currency=searchCurrency)};if(r.ok)try{results=JSONObject(r.body).optJSONArray("products")?:JSONArray();status="اختر منتجين أو ثلاثة للمقارنة."}catch(_:Exception){status="نتائج البحث غير صالحة."}else status="تعذر البحث عن المنتجات."}},modifier=Modifier.fillMaxWidth()){Text("بحث")}
-        (0 until results.length()).forEach{idx->val item=results.optJSONObject(idx)?:JSONObject();val id=item.optString("product_id");val checked=id in selected;Card(Modifier.fillMaxWidth().clickable{if(checked)selected.remove(id)else if(selected.size<3)selected.add(id)else status="يمكن مقارنة ثلاثة منتجات كحد أقصى."}){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Checkbox(checked=checked,onCheckedChange={if(it&&selected.size<3)selected.add(id)else selected.remove(id)});Column(Modifier.weight(1f)){Text(item.optString("title"),fontWeight=FontWeight.SemiBold);Text("${item.optLong("price_minor")} ${item.optString("currency_code")} • ${item.optString("store_name")}",style=MaterialTheme.typography.bodySmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.createPriceAlert(context,id,item.optString("currency_code"))};status=if(r.ok)"تم تفعيل تنبيه السعر." else "تعذر تفعيل التنبيه: ${r.body}";loadAlerts()}}){Text("تنبيه السعر")}}}}
-        Button(enabled=selected.size in 2..3,onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.compareProducts(context,selected.toList(),searchCurrency)};if(r.ok)try{compared=JSONArray(r.body);status="تم تحميل المقارنة."}catch(_:Exception){status="تعذر قراءة المقارنة."}else status="تعذر المقارنة: ${r.body}"}},modifier=Modifier.fillMaxWidth()){Text("قارن المنتجات المحددة (${selected.size})")}
+        OutlinedTextField(value=searchCurrency,onValueChange={searchCurrency=it.filter(Char::isLetter).uppercase().take(3)},modifier=Modifier.fillMaxWidth(),label={Text(uiText(language, "عملة البحث (EUR / USD / GBP)", "Search currency (EUR / USD / GBP)", "دراوی گەڕان (EUR / USD / GBP)"))},singleLine=true)
+        Button(enabled=query.trim().length>=2&&searchCurrency.length==3,onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.smartSearch(context,query.trim(),locale=language,currency=searchCurrency)};if(r.ok)try{results=JSONObject(r.body).optJSONArray("products")?:JSONArray();status=uiText(language, "اختر منتجين أو ثلاثة للمقارنة.", "Select two or three products to compare.", "دوو یان سێ بەرهەم هەڵبژێرە بۆ بەراوردکردن.")}catch(_:Exception){status=uiText(language, "نتائج البحث غير صالحة.", "Invalid search results.", "ئەنجامەکانی گەڕان نادروستن.")}else status=uiText(language, "تعذر البحث عن المنتجات.", "Could not search for products.", "نەتوانرا بگەڕێیت بۆ بەرهەمەکان.")}},modifier=Modifier.fillMaxWidth()){Text(uiText(language, "بحث", "Search", "گەڕان"))}
+        (0 until results.length()).forEach{idx->val item=results.optJSONObject(idx)?:JSONObject();val id=item.optString("product_id");val checked=id in selected;Card(Modifier.fillMaxWidth().clickable{if(checked)selected.remove(id)else if(selected.size<3)selected.add(id)else status=uiText(language, "يمكن مقارنة ثلاثة منتجات كحد أقصى.", "You can compare up to three products.", "دەتوانیت زۆرترین سێ بەرهەم بەراورد بکەیت.")}){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Checkbox(checked=checked,onCheckedChange={if(it&&selected.size<3)selected.add(id)else selected.remove(id)});Column(Modifier.weight(1f)){Text(item.optString("title"),fontWeight=FontWeight.SemiBold);Text("${item.optLong("price_minor")} ${item.optString("currency_code")} • ${item.optString("store_name")}",style=MaterialTheme.typography.bodySmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.createPriceAlert(context,id,item.optString("currency_code"))};status=if(r.ok)uiText(language, "تم تفعيل تنبيه السعر.", "Price alert enabled.", "ئاگادارکردنەوەی نرخ چالاک کرا.") else uiText(language, "تعذر تفعيل التنبيه: ${r.body}", "Could not enable the alert: ${r.body}", "نەتوانرا ئاگادارکردنەوە چالاک بکرێت: ${r.body}");loadAlerts()}}){Text(uiText(language, "تنبيه السعر", "Price alert", "ئاگادارکردنەوەی نرخ"))}}}}
+        Button(enabled=selected.size in 2..3,onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.compareProducts(context,selected.toList(),searchCurrency)};if(r.ok)try{compared=JSONArray(r.body);status=uiText(language, "تم تحميل المقارنة.", "Comparison loaded.", "بەراورد بارکرا.")}catch(_:Exception){status=uiText(language, "تعذر قراءة المقارنة.", "Could not read the comparison.", "نەتوانرا بەراورد بخوێنرێتەوە.")}else status=uiText(language, "تعذر المقارنة: ${r.body}", "Comparison failed: ${r.body}", "بەراورد سەرکەوتوو نەبوو: ${r.body}")}},modifier=Modifier.fillMaxWidth()){Text(uiText(language, "قارن المنتجات المحددة (${selected.size})", "Compare selected products (${selected.size})", "بەراوردکردنی بەرهەمە هەڵبژێردراوەکان (${selected.size})"))}
         if(compared.length()>0){
-            Text("نتيجة المقارنة",fontWeight=FontWeight.Bold)
+            Text(uiText(language, "نتيجة المقارنة", "Comparison result", "ئەنجامی بەراورد"),fontWeight=FontWeight.Bold)
             val compareItems=(0 until compared.length()).mapNotNull{compared.optJSONObject(it)}
             val cheapest=compareItems.minByOrNull{it.optLong("price_minor",Long.MAX_VALUE)}
             val bestRated=compareItems.maxByOrNull{it.optDouble("average_rating",0.0)}
-            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.tertiaryContainer)){Column(Modifier.padding(12.dp)){Text("مؤشرات سريعة",fontWeight=FontWeight.Bold);Text("الأقل سعراً: ${cheapest?.optString("title").orEmpty()}");Text("الأعلى تقييماً: ${bestRated?.optString("title").orEmpty()}");Text("هذه مؤشرات للمساعدة وليست حكماً نهائياً؛ راجع المواصفات واحتياجك.",style=MaterialTheme.typography.labelSmall)}}
+            Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.tertiaryContainer)){Column(Modifier.padding(12.dp)){Text(uiText(language, "مؤشرات سريعة", "Quick insights", "پێشاندەرە خێراکان"),fontWeight=FontWeight.Bold);Text(uiText(language, "الأقل سعراً: ${cheapest?.optString("title").orEmpty()}", "Lowest price: ${cheapest?.optString("title").orEmpty()}", "کەمترین نرخ: ${cheapest?.optString("title").orEmpty()}"));Text(uiText(language, "الأعلى تقييماً: ${bestRated?.optString("title").orEmpty()}", "Top rated: ${bestRated?.optString("title").orEmpty()}", "بەرزترین هەڵسەنگاندن: ${bestRated?.optString("title").orEmpty()}"));Text(uiText(language, "هذه مؤشرات للمساعدة وليست حكماً نهائياً؛ راجع المواصفات واحتياجك.", "These are guidance signals only, not a final verdict — check the specs against your needs.", "ئەمانە تەنها نیشانەی یارمەتیدەرن، بڕیاری کۆتایی نین؛ تایبەتمەندییەکان بەپێی پێویستی خۆت بپشکنە."),style=MaterialTheme.typography.labelSmall)}}
             val attributeKeys=compareItems.flatMap{p->val a=p.optJSONObject("attributes")?:JSONObject();a.keys().asSequence().toList()}.toSet().sorted()
-            if(attributeKeys.isNotEmpty()){Text("فروقات المواصفات",fontWeight=FontWeight.SemiBold);attributeKeys.forEach{key->val values=compareItems.map{p->(p.optJSONObject("attributes")?:JSONObject()).optString(key,"—")};val differs=values.distinct().size>1;Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=if(differs)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)){Column(Modifier.padding(10.dp)){Text(key,fontWeight=FontWeight.Bold);compareItems.forEachIndexed{idx,p->Text("${p.optString("title")}: ${values[idx]}",style=MaterialTheme.typography.bodySmall)}}}}}
-            (0 until compared.length()).forEach{idx->val p=compared.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){val productMedia=p.optJSONArray("media")?:JSONArray();val firstImage=productMedia.optString(0);if(firstImage.startsWith("https://"))AsyncImage(model=firstImage,contentDescription=p.optString("title"),modifier=Modifier.fillMaxWidth().height(130.dp),contentScale=ContentScale.Crop);Text(p.optString("title"),fontWeight=FontWeight.Bold);Text("${p.optLong("price_minor")} ${p.optString("currency_code")} • ${p.optString("store_name")}");Text("${p.optString("description")}",style=MaterialTheme.typography.bodySmall);val attrs=p.optJSONObject("attributes")?:JSONObject();attrs.keys().forEach{key->Text("$key: ${attrs.opt(key)}",style=MaterialTheme.typography.bodySmall)};Text("التقييم ${p.optString("average_rating")} (${p.optInt("review_count")} مراجعة)",style=MaterialTheme.typography.labelSmall)}}}
+            if(attributeKeys.isNotEmpty()){Text(uiText(language, "فروقات المواصفات", "Specification differences", "جیاوازی تایبەتمەندییەکان"),fontWeight=FontWeight.SemiBold);attributeKeys.forEach{key->val values=compareItems.map{p->(p.optJSONObject("attributes")?:JSONObject()).optString(key,"—")};val differs=values.distinct().size>1;Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=if(differs)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)){Column(Modifier.padding(10.dp)){Text(key,fontWeight=FontWeight.Bold);compareItems.forEachIndexed{idx,p->Text("${p.optString("title")}: ${values[idx]}",style=MaterialTheme.typography.bodySmall)}}}}}
+            (0 until compared.length()).forEach{idx->val p=compared.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){val productMedia=p.optJSONArray("media")?:JSONArray();val firstImage=productMedia.optString(0);if(firstImage.startsWith("https://"))AsyncImage(model=firstImage,contentDescription=p.optString("title"),modifier=Modifier.fillMaxWidth().height(130.dp),contentScale=ContentScale.Crop);Text(p.optString("title"),fontWeight=FontWeight.Bold);Text("${p.optLong("price_minor")} ${p.optString("currency_code")} • ${p.optString("store_name")}");Text("${p.optString("description")}",style=MaterialTheme.typography.bodySmall);val attrs=p.optJSONObject("attributes")?:JSONObject();attrs.keys().forEach{key->Text("$key: ${attrs.opt(key)}",style=MaterialTheme.typography.bodySmall)};Text(uiText(language, "التقييم ${p.optString("average_rating")} (${p.optInt("review_count")} مراجعة)", "Rating ${p.optString("average_rating")} (${p.optInt("review_count")} reviews)", "هەڵسەنگاندن ${p.optString("average_rating")} (${p.optInt("review_count")} هەڵسەنگاندن)"),style=MaterialTheme.typography.labelSmall)}}}
         }
         HorizontalDivider()
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()){Text("تنبيهات انخفاض الأسعار",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold);TextButton(onClick={loadAlerts()}){Text("تحديث")}}
-        (0 until alerts.length()).forEach{idx->val a=alerts.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(a.optString("title"),fontWeight=FontWeight.SemiBold);Text("السعر الحالي: ${a.optString("current_price_minor")} ${a.optString("currency_code")}",style=MaterialTheme.typography.bodySmall);Text(if(a.optBoolean("active"))"التنبيه نشط" else "التنبيه متوقف",style=MaterialTheme.typography.labelSmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.removePriceAlert(context,a.optString("product_id"),a.optString("currency_code"))};status=if(r.ok)"تم إيقاف التنبيه." else "تعذر إيقاف التنبيه.";loadAlerts()}}){Text("إيقاف")}}}}
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween,modifier=Modifier.fillMaxWidth()){Text(uiText(language, "تنبيهات انخفاض الأسعار", "Price-drop alerts", "ئاگادارکردنەوەی کەمبوونی نرخ"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold);TextButton(onClick={loadAlerts()}){Text(uiText(language, "تحديث", "Refresh", "نوێکردنەوە"))}}
+        (0 until alerts.length()).forEach{idx->val a=alerts.optJSONObject(idx)?:JSONObject();Card(Modifier.fillMaxWidth()){Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(a.optString("title"),fontWeight=FontWeight.SemiBold);Text(uiText(language, "السعر الحالي: ${a.optString("current_price_minor")} ${a.optString("currency_code")}", "Current price: ${a.optString("current_price_minor")} ${a.optString("currency_code")}", "نرخی ئێستا: ${a.optString("current_price_minor")} ${a.optString("currency_code")}"),style=MaterialTheme.typography.bodySmall);Text(if(a.optBoolean("active"))uiText(language, "التنبيه نشط", "Alert active", "ئاگادارکردنەوە چالاکە") else uiText(language, "التنبيه متوقف", "Alert paused", "ئاگادارکردنەوە ڕاگیراوە"),style=MaterialTheme.typography.labelSmall)};TextButton(onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.removePriceAlert(context,a.optString("product_id"),a.optString("currency_code"))};status=if(r.ok)uiText(language, "تم إيقاف التنبيه.", "Alert stopped.", "ئاگادارکردنەوە ڕاگیرا.") else uiText(language, "تعذر إيقاف التنبيه.", "Could not stop the alert.", "نەتوانرا ئاگادارکردنەوە ڕابگیرێت.");loadAlerts()}}){Text(uiText(language, "إيقاف", "Stop", "ڕاگرتن"))}}}}
         HorizontalDivider()
-        Text("تقييم موثوق للتاجر",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
-        OutlinedTextField(value=storeId,onValueChange={storeId=it},modifier=Modifier.fillMaxWidth(),label={Text("معرّف المتجر Store ID")},singleLine=true)
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(enabled=storeId.isNotBlank(),onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.storeReviews(context,storeId.trim())};if(r.ok)try{storeReviews=JSONObject(r.body)}catch(_:Exception){status="تعذر قراءة التقييمات."}else status="تعذر تحميل التقييمات."}}){Text("عرض التقييمات")};TextButton(onClick={storeReviews=JSONObject()}){Text("مسح")}}
-        if(storeReviews.length()>0){val summary=storeReviews.optJSONObject("summary")?:JSONObject();Text("التقييم العام ${summary.optString("overall")} من 5 • ${summary.optInt("review_count")} تقييم • موثّق ${summary.optInt("verified_count")}");listOf("product_quality" to "جودة المنتج","description_match" to "مطابقة الوصف","delivery_speed" to "سرعة التوصيل","communication" to "التعامل","after_sales" to "خدمة ما بعد البيع").forEach{(key,label)->Text("$label: ${summary.optString(key)} / 5",style=MaterialTheme.typography.bodySmall)}}
-        Text("إضافة تقييم بعد استلام طلبك",fontWeight=FontWeight.SemiBold)
-        Text("طلباتك المستلمة والمؤهلة للتقييم",style=MaterialTheme.typography.labelMedium)
-        (0 until deliveredOrders.length()).mapNotNull{deliveredOrders.optJSONObject(it)}.filter{it.optString("status")=="delivered"}.take(8).forEach{order->TextButton(onClick={orderId=order.optString("order_id");storeId=order.optString("store_id")},modifier=Modifier.fillMaxWidth()){Text("طلب ${order.optString("order_number")} • ${order.optString("order_id").take(8)} • اختر للتقييم")}}
-        OutlinedTextField(value=orderId,onValueChange={orderId=it},modifier=Modifier.fillMaxWidth(),label={Text("رقم الطلب Order ID")},singleLine=true)
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedTextField(value=quality,onValueChange={quality=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text("الجودة 1-5")});OutlinedTextField(value=match,onValueChange={match=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text("الوصف")});OutlinedTextField(value=delivery,onValueChange={delivery=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text("التوصيل")})}
-        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedTextField(value=communication,onValueChange={communication=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text("التعامل")});OutlinedTextField(value=afterSales,onValueChange={afterSales=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text("ما بعد البيع")})}
-        OutlinedTextField(value=reviewBody,onValueChange={reviewBody=it.take(2000)},modifier=Modifier.fillMaxWidth(),label={Text("اكتب تجربتك (اختياري)")},minLines=2)
-        Button(enabled=orderId.isNotBlank()&&listOf(quality,match,delivery,communication,afterSales).all{value->value.toIntOrNull()?.let{it in 1..5}==true},onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.submitStoreReview(context,orderId.trim(),quality.toInt(),match.toInt(),delivery.toInt(),communication.toInt(),afterSales.toInt(),reviewBody)};status=if(r.ok)"شكراً! تم إرسال تقييمك الموثق." else "لم يُقبل التقييم؛ تأكد أن الطلب مكتمل ومستلم: ${r.body}";if(r.ok){orderId="";reviewBody=""}}},modifier=Modifier.fillMaxWidth()){Text("إرسال التقييم الموثق")}
+        Text(uiText(language, "تقييم موثوق للتاجر", "Verified seller reviews", "هەڵسەنگاندنی متمانەپێکراوی فرۆشیار"),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+        OutlinedTextField(value=storeId,onValueChange={storeId=it},modifier=Modifier.fillMaxWidth(),label={Text(uiText(language, "معرّف المتجر Store ID", "Store ID", "ناسنامەی فرۆشگا Store ID"))},singleLine=true)
+        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Button(enabled=storeId.isNotBlank(),onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.storeReviews(context,storeId.trim())};if(r.ok)try{storeReviews=JSONObject(r.body)}catch(_:Exception){status=uiText(language, "تعذر قراءة التقييمات.", "Could not read the reviews.", "نەتوانرا هەڵسەنگاندنەکان بخوێنرێنەوە.")}else status=uiText(language, "تعذر تحميل التقييمات.", "Could not load the reviews.", "نەتوانرا هەڵسەنگاندنەکان بار بکرێن.")}}){Text(uiText(language, "عرض التقييمات", "View reviews", "بینینی هەڵسەنگاندنەکان"))};TextButton(onClick={storeReviews=JSONObject()}){Text(uiText(language, "مسح", "Clear", "پاککردنەوە"))}}
+        if(storeReviews.length()>0){val summary=storeReviews.optJSONObject("summary")?:JSONObject();Text(uiText(language, "التقييم العام ${summary.optString("overall")} من 5 • ${summary.optInt("review_count")} تقييم • موثّق ${summary.optInt("verified_count")}", "Overall ${summary.optString("overall")} of 5 • ${summary.optInt("review_count")} reviews • ${summary.optInt("verified_count")} verified", "گشتی ${summary.optString("overall")} لە 5 • ${summary.optInt("review_count")} هەڵسەنگاندن • ${summary.optInt("verified_count")} پشتڕاستکراوە"));listOf("product_quality" to uiText(language, "جودة المنتج", "Product quality", "کوالیتی بەرهەم"),"description_match" to uiText(language, "مطابقة الوصف", "Description match", "گونجاوی وەسف"),"delivery_speed" to uiText(language, "سرعة التوصيل", "Delivery speed", "خێرایی گەیاندن"),"communication" to uiText(language, "التعامل", "Communication", "پەیوەندی"),"after_sales" to uiText(language, "خدمة ما بعد البيع", "After-sales service", "خزمەتگوزاری پاش فرۆشتن")).forEach{(key,label)->Text("$label: ${summary.optString(key)} / 5",style=MaterialTheme.typography.bodySmall)}}
+        Text(uiText(language, "إضافة تقييم بعد استلام طلبك", "Add a review after receiving your order", "هەڵسەنگاندن زیاد بکە دوای وەرگرتنی داواکارییەکەت"),fontWeight=FontWeight.SemiBold)
+        Text(uiText(language, "طلباتك المستلمة والمؤهلة للتقييم", "Delivered orders eligible for review", "داواکارییە گەیەندراوەکان کە شایستەی هەڵسەنگاندنن"),style=MaterialTheme.typography.labelMedium)
+        (0 until deliveredOrders.length()).mapNotNull{deliveredOrders.optJSONObject(it)}.filter{it.optString("status")=="delivered"}.take(8).forEach{order->TextButton(onClick={orderId=order.optString("order_id");storeId=order.optString("store_id")},modifier=Modifier.fillMaxWidth()){Text(uiText(language, "طلب ${order.optString("order_number")} • ${order.optString("order_id").take(8)} • اختر للتقييم", "Order ${order.optString("order_number")} • ${order.optString("order_id").take(8)} • select to review", "داواکاری ${order.optString("order_number")} • ${order.optString("order_id").take(8)} • هەڵبژێرە بۆ هەڵسەنگاندن"))}}
+        OutlinedTextField(value=orderId,onValueChange={orderId=it},modifier=Modifier.fillMaxWidth(),label={Text(uiText(language, "رقم الطلب Order ID", "Order ID", "ژمارەی داواکاری Order ID"))},singleLine=true)
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedTextField(value=quality,onValueChange={quality=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text(uiText(language, "الجودة 1-5", "Quality 1-5", "کوالیتی 1-5"))});OutlinedTextField(value=match,onValueChange={match=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text(uiText(language, "الوصف", "Description", "وەسف"))});OutlinedTextField(value=delivery,onValueChange={delivery=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text(uiText(language, "التوصيل", "Delivery", "گەیاندن"))})}
+        Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){OutlinedTextField(value=communication,onValueChange={communication=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text(uiText(language, "التعامل", "Communication", "پەیوەندی"))});OutlinedTextField(value=afterSales,onValueChange={afterSales=it.filter(Char::isDigit).take(1)},modifier=Modifier.weight(1f),label={Text(uiText(language, "ما بعد البيع", "After-sales", "پاش فرۆشتن"))})}
+        OutlinedTextField(value=reviewBody,onValueChange={reviewBody=it.take(2000)},modifier=Modifier.fillMaxWidth(),label={Text(uiText(language, "اكتب تجربتك (اختياري)", "Write your experience (optional)", "ئەزموونی خۆت بنووسە (ئارەزوومەندانە)"))},minLines=2)
+        Button(enabled=orderId.isNotBlank()&&listOf(quality,match,delivery,communication,afterSales).all{value->value.toIntOrNull()?.let{it in 1..5}==true},onClick={scope.launch{val r=withContext(Dispatchers.IO){ApiClient.submitStoreReview(context,orderId.trim(),quality.toInt(),match.toInt(),delivery.toInt(),communication.toInt(),afterSales.toInt(),reviewBody)};status=if(r.ok)uiText(language, "شكراً! تم إرسال تقييمك الموثق.", "Thank you! Your verified review was submitted.", "سوپاس! هەڵسەنگاندنی متمانەپێکراوت نێردرا.") else uiText(language, "لم يُقبل التقييم؛ تأكد أن الطلب مكتمل ومستلم: ${r.body}", "The review was rejected. Make sure the order is completed and delivered: ${r.body}", "هەڵسەنگاندنەکە پەسەند نەکرا؛ دڵنیابە داواکارییەکە تەواو و گەیەندراوە: ${r.body}");if(r.ok){orderId="";reviewBody=""}}},modifier=Modifier.fillMaxWidth()){Text(uiText(language, "إرسال التقييم الموثق", "Submit verified review", "ناردنی هەڵسەنگاندنی متمانەپێکراو"))}
         if(status.isNotBlank())Text(status,color=MaterialTheme.colorScheme.primary,style=MaterialTheme.typography.bodySmall)
+    }
+}
+
+private fun formatIso(iso: String, pattern: String): String =
+    runCatching { java.time.OffsetDateTime.parse(iso).atZoneSameInstant(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern(pattern)) }
+        .getOrDefault(iso.take(16).replace('T', ' '))
+
+private fun formatMinor(minor: Long): String =
+    runCatching { java.math.BigDecimal.valueOf(minor).movePointLeft(2).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() }.getOrDefault(minor.toString())
+
+private fun orderGroup(status: String): String = when (status) {
+    "delivered", "completed" -> "done"
+    "cancelled", "canceled", "refunded", "failed", "rejected" -> "cancelled"
+    else -> "active"
+}
+
+private fun orderStepIndex(status: String): Int = when (status) {
+    "pending", "pending_payment", "created", "placed" -> 0
+    "confirmed", "paid", "processing", "packed" -> 1
+    "shipped", "in_transit", "out_for_delivery" -> 2
+    "delivered", "completed" -> 3
+    else -> -1
+}
+
+@Composable
+private fun OrderTimeline(status: String, language: String) {
+    val step = orderStepIndex(status)
+    if (step < 0) return
+    val labels = listOf(
+        uiText(language, "تم الطلب", "Placed", "داواکرا"),
+        uiText(language, "قيد التجهيز", "Processing", "ئامادەدەکرێت"),
+        uiText(language, "تم الشحن", "Shipped", "نێردرا"),
+        uiText(language, "تم التسليم", "Delivered", "گەیشت")
+    )
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+        labels.forEachIndexed { index, label ->
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).height(3.dp).background(if (index == 0) Color.Transparent else if (index <= step) cs.primary else cs.surfaceVariant))
+                    Box(Modifier.size(22.dp).background(if (index <= step) cs.primary else cs.surfaceVariant, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+                        if (index <= step) Icon(Icons.Default.Check, null, tint = cs.onPrimary, modifier = Modifier.size(14.dp))
+                    }
+                    Box(Modifier.weight(1f).height(3.dp).background(if (index == labels.lastIndex) Color.Transparent else if (index < step) cs.primary else cs.surfaceVariant))
+                }
+                Text(label, style = MaterialTheme.typography.labelSmall, color = if (index <= step) cs.primary else cs.onSurfaceVariant, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+private fun orderStatusStyle(status: String, language: String): Pair<String, Color> = when (status) {
+    "pending", "pending_payment", "created", "placed" -> uiText(language, "بانتظار التأكيد", "Pending", "چاوەڕێی پشتڕاستکردنەوە") to MaterialTheme.colorScheme.secondary
+    "confirmed", "paid", "processing", "packed" -> uiText(language, "قيد التجهيز", "Processing", "ئامادەدەکرێت") to MaterialTheme.colorScheme.primary
+    "shipped", "in_transit", "out_for_delivery" -> uiText(language, "تم الشحن", "Shipped", "نێردرا") to MaterialTheme.colorScheme.primary
+    "delivered", "completed" -> uiText(language, "تم التسليم", "Delivered", "گەیشت") to Color(0xFF2E7D32)
+    "cancelled", "canceled", "refunded", "failed", "rejected" -> uiText(language, "ملغي", "Cancelled", "هەڵوەشێنرایەوە") to MaterialTheme.colorScheme.tertiary
+    else -> status.ifBlank { "—" } to MaterialTheme.colorScheme.onSurfaceVariant
+}
+
+@Composable
+private fun OrdersScreen(language: String, onNavigate: (Screen) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var orders by remember { mutableStateOf(JSONArray()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf("") }
+    var filter by remember { mutableStateOf("all") }
+    var reviewOrder by remember { mutableStateOf<JSONObject?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    suspend fun load() {
+        loading = true
+        error = ""
+        try {
+            val result = withContext(Dispatchers.IO) { ApiClient.ordersView(context) }
+            if (result.ok) orders = try { JSONArray(result.body) } catch (_: Exception) { JSONArray() }
+            else error = authApiErrorMessage(result.status, result.body, language)
+        } catch (_: Exception) {
+            error = uiText(language, "تحقق من الاتصال بالخادم ثم أعد المحاولة", "Check the server connection and try again", "پەیوەندی بە سێرڤەرەوە بپشکنە و دووبارە هەوڵبدەوە")
+        }
+        loading = false
+    }
+    LaunchedEffect(Unit) { load() }
+    when {
+        loading && orders.length() == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        error.isNotBlank() -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            SouqEmptyState(Icons.Default.ReceiptLong, uiText(language, "تعذر تحميل الطلبات", "Could not load orders", "نەتوانرا داواکارییەکان باربکرێن"), error)
+            Button(onClick = { scope.launch { load() } }) { Text(uiText(language, "إعادة المحاولة", "Retry", "دووبارە هەوڵبدەوە")) }
+        }
+        orders.length() == 0 -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            SouqEmptyState(Icons.Default.ReceiptLong, uiText(language, "لا توجد طلبات بعد", "No orders yet", "هێشتا داواکاری نییە"), uiText(language, "طلباتك وحالة الشحن ستظهر هنا", "Your orders and shipping status will appear here", "داواکارییەکانت و دۆخی گەیاندن لێرە دەردەکەون"))
+            Button(onClick = { onNavigate(Screen.STORES) }) { Text(uiText(language, "تصفّح المتاجر", "Browse stores", "گەڕان بە فرۆشگاکان")) }
+        }
+        else -> {
+        val shown = (0 until orders.length()).map { orders.optJSONObject(it) ?: JSONObject() }.filter { filter == "all" || orderGroup(it.optString("status")) == filter }
+        LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+            item {
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("all" to uiText(language, "الكل", "All", "هەموو"), "active" to uiText(language, "قيد التنفيذ", "In progress", "لە جێبەجێکردندا"), "done" to uiText(language, "مكتملة", "Completed", "تەواوبوو"), "cancelled" to uiText(language, "ملغية", "Cancelled", "هەڵوەشاوە"))) { (key, label) ->
+                        FilterChip(selected = filter == key, onClick = { filter = key }, label = { Text(label) })
+                    }
+                    item { AssistChip(onClick = { scope.launch { load() } }, label = { Text(uiText(language, "تحديث", "Refresh", "نوێکردنەوە")) }, leadingIcon = { Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)) }) }
+                }
+            }
+            if (shown.isEmpty()) item { SouqEmptyState(Icons.Default.ReceiptLong, uiText(language, "لا طلبات ضمن هذا التصنيف", "No orders in this filter", "هیچ داواکارییەک لەم پۆلەدا نییە"), "") }
+            items(shown.size) { idx ->
+                val order = shown[idx]
+                val (statusLabel, statusColor) = orderStatusStyle(order.optString("status"), language)
+                val total = runCatching { java.math.BigDecimal.valueOf(order.optLong("total_minor")).movePointLeft(2).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString() }.getOrDefault("—")
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                val orderLabel = order.optString("order_number").ifBlank { order.optString("order_id").take(8) }
+                                Text("#" + orderLabel, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { clipboard.setText(androidx.compose.ui.text.AnnotatedString(orderLabel)); android.widget.Toast.makeText(context, uiText(language, "تم نسخ رقم الطلب", "Order number copied", "ژمارەی داواکاری کۆپی کرا"), android.widget.Toast.LENGTH_SHORT).show() })
+                                Text(formatIso(order.optString("created_at"), "yyyy-MM-dd HH:mm"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Box(Modifier.clip(RoundedCornerShape(50)).background(statusColor.copy(alpha = 0.15f)).padding(horizontal = 12.dp, vertical = 5.dp)) {
+                                Text(statusLabel, color = statusColor, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        OrderTimeline(order.optString("status"), language)
+                        val lines = order.optJSONArray("items") ?: JSONArray()
+                        (0 until minOf(lines.length(), 4)).forEach { k ->
+                            val line = lines.optJSONObject(k) ?: JSONObject()
+                            Text("${line.optInt("quantity")} × ${line.optString("title")}", style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+                        }
+                        if (lines.length() > 4) Text("+${lines.length() - 4}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalDivider()
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(uiText(language, "الإجمالي", "Total", "کۆی گشتی"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$total ${order.optString("currency_code")}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                        }
+                        if (orderGroup(order.optString("status")) == "done") OutlinedButton(onClick = { reviewOrder = order }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                            Icon(Icons.Default.Star, null, Modifier.size(18.dp), tint = SouqPalette.Copper)
+                            Spacer(Modifier.width(8.dp))
+                            Text(uiText(language, "قيّم المتجر", "Rate the store", "هەڵسەنگاندنی فرۆشگا"))
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+    val reviewTarget = reviewOrder
+    if (reviewTarget != null) {
+        var ratings by remember(reviewTarget) { mutableStateOf(listOf(5, 5, 5, 5, 5)) }
+        var comment by remember(reviewTarget) { mutableStateOf("") }
+        var sending by remember(reviewTarget) { mutableStateOf(false) }
+        var reviewMessage by remember(reviewTarget) { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!sending) reviewOrder = null },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text(uiText(language, "قيّم تجربتك", "Rate your experience", "ئەزموونەکەت هەڵبسەنگێنە")) },
+            text = {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val criteria = listOf(
+                        uiText(language, "جودة المنتج", "Product quality", "کوالیتی بەرهەم"),
+                        uiText(language, "مطابقة الوصف", "Matches description", "هاوتایی وەسف"),
+                        uiText(language, "سرعة التوصيل", "Delivery speed", "خێرایی گەیاندن"),
+                        uiText(language, "التواصل", "Communication", "پەیوەندی"),
+                        uiText(language, "خدمة ما بعد البيع", "After-sales service", "خزمەتگوزاری دوای فرۆشتن")
+                    )
+                    criteria.forEachIndexed { i, label ->
+                        Column {
+                            Text(label, style = MaterialTheme.typography.labelLarge)
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                (1..5).forEach { star ->
+                                    Icon(Icons.Default.Star, contentDescription = "$star", tint = if (star <= ratings[i]) SouqPalette.Copper else MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.size(36.dp).clickable { ratings = ratings.toMutableList().also { it[i] = star } })
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(comment, { comment = it.take(500) }, modifier = Modifier.fillMaxWidth(), minLines = 2, shape = RoundedCornerShape(16.dp), label = { Text(uiText(language, "تعليقك (اختياري)", "Your comment (optional)", "تێبینیەکەت (ئارەزوومەندانە)")) })
+                    if (reviewMessage.isNotBlank()) Text(reviewMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !sending, onClick = {
+                    scope.launch {
+                        sending = true
+                        val r = withContext(Dispatchers.IO) { ApiClient.submitStoreReview(context, reviewTarget.optString("order_id"), ratings[0], ratings[1], ratings[2], ratings[3], ratings[4], comment.trim()) }
+                        sending = false
+                        if (r.ok) {
+                            reviewOrder = null
+                            android.widget.Toast.makeText(context, uiText(language, "شكراً لتقييمك", "Thanks for your review", "سوپاس بۆ هەڵسەنگاندنەکەت"), android.widget.Toast.LENGTH_SHORT).show()
+                        } else reviewMessage = authApiErrorMessage(r.status, r.body, language)
+                    }
+                }) { Text(if (sending) "…" else uiText(language, "إرسال", "Submit", "ناردن"), fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(enabled = !sending, onClick = { reviewOrder = null }) { Text(uiText(language, "إلغاء", "Cancel", "هەڵوەشاندنەوە")) } }
+        )
     }
 }
 
 @Composable
 private fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: (Screen) -> Unit) {
-    val isEnglish = language == "en"
-    val title = when(language) { "en" -> "Discover your next favorite"; "ku" -> "دۆزینەوەی داهاتووت"; else -> "اكتشف كل ما تحتاجه" }
-    val subtitle = when(language) { "en" -> "A smarter place to shop, connect and create."; "ku" -> "شوێنێکی زیرەک بۆ کڕین و پەیوەندی."; else -> "سوق ذكي يجمع التسوق والتواصل وصنّاع المحتوى." }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement=Arrangement.spacedBy(15.dp), contentPadding=PaddingValues(bottom=22.dp)) {
-        item {
-            SouqBrandHero(
-                title = title,
-                subtitle = subtitle,
-                actionLabel = uiText(language, "ابدأ الاستكشاف", "Explore products", "گەڕان دەست پێ بکە"),
-                onAction = { onNavigate(Screen.SEARCH) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // ---------- community feed state ----------
+    var feedMode by remember { mutableStateOf("following") }
+    var feedItems by remember { mutableStateOf(JSONArray()) }
+    var loading by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    val likedPosts = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    val savedPosts = remember { androidx.compose.runtime.mutableStateMapOf<String, Boolean>() }
+    var commentPostId by remember { mutableStateOf("") }
+    var comments by remember { mutableStateOf(JSONArray()) }
+    var commentDraft by remember { mutableStateOf("") }
+
+    // ---------- marketplace state ----------
+    var trending by remember { mutableStateOf(JSONArray()) }
+    var fresh by remember { mutableStateOf(JSONArray()) }
+    var featuredStores by remember { mutableStateOf(JSONArray()) }
+    var reelItems by remember { mutableStateOf(JSONArray()) }
+    var categoryNames by remember { mutableStateOf(listOf<String>()) }
+    var activeCategory by remember { mutableStateOf("") }
+    var categoryProducts by remember { mutableStateOf(JSONArray()) }
+    var categoryLoading by remember { mutableStateOf(false) }
+    var homeLoading by remember { mutableStateOf(true) }
+    var homeError by remember { mutableStateOf("") }
+
+    fun parsePosts(body: String): JSONArray {
+        val raw = JSONArray(body)
+        val out = JSONArray()
+        for (i in 0 until raw.length()) {
+            val item = raw.optJSONObject(i) ?: continue
+            if (item.optString("content_type") != "product") out.put(item)
+        }
+        return out
+    }
+
+    fun loadFeed(mode: String, allowFallback: Boolean) {
+        scope.launch {
+            loading = true
+            status = ""
+            val r = withContext(Dispatchers.IO) { if (mode == "following") ApiClient.followingFeed(context) else ApiClient.socialDiscover(context, "trending") }
+            loading = false
+            if (!r.ok) {
+                status = uiText(language, "تعذر تحميل المنشورات", "Could not load posts", "نەتوانرا بابەتەکان باربکرێن")
+                return@launch
+            }
+            val posts = try { parsePosts(r.body) } catch (_: Exception) { null }
+            if (posts == null) {
+                status = uiText(language, "استجابة غير صالحة من الخادم", "Invalid server response", "وەڵامی سێرڤەر نادروستە")
+                return@launch
+            }
+            if (mode == "following" && posts.length() == 0 && allowFallback) {
+                feedMode = "trending"
+                loadFeed("trending", false)
+                return@launch
+            }
+            feedItems = posts
+            status = if (posts.length() == 0) uiText(language, "لا توجد منشورات بعد. تابع حسابات ومتاجر لتظهر هنا.", "No posts yet. Follow accounts and stores to fill your feed.", "هێشتا بابەت نییە. هەژمار و فرۆشگا بەدوا بکەوە.") else ""
+        }
+    }
+
+    suspend fun loadHome() {
+        homeLoading = true
+        homeError = ""
+        val categoryResult = withContext(Dispatchers.IO) { ApiClient.marketplaceCategories(context) }
+        if (categoryResult.ok) categoryNames = homeCategoryLabels(categoryResult.body)
+        val trendingResult = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, "", sort = "best_selling", locale = language) }
+        if (trendingResult.ok) {
+            trending = homeProductsOf(trendingResult.body)
+            featuredStores = runCatching { JSONObject(trendingResult.body).optJSONArray("stores") ?: JSONArray() }.getOrDefault(JSONArray())
+        }
+        val freshResult = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, "", sort = "newest", locale = language) }
+        if (freshResult.ok) {
+            fresh = homeProductsOf(freshResult.body)
+            if (featuredStores.length() == 0) featuredStores = runCatching { JSONObject(freshResult.body).optJSONArray("stores") ?: JSONArray() }.getOrDefault(JSONArray())
+        }
+        val reelsResult = withContext(Dispatchers.IO) { ApiClient.reels(context) }
+        if (reelsResult.ok) reelItems = homeReelsOf(reelsResult.body)
+        homeLoading = false
+        if (!trendingResult.ok && !freshResult.ok) {
+            homeError = uiText(
+                language,
+                "تعذر تحميل المنتجات المميزة. تحقق من الاتصال ثم أعد المحاولة.",
+                "Could not load featured products. Check your connection and retry.",
+                "نەتوانرا بەرهەمە دیارەکان باربکرێن. پەیوەندی بپشکنە و دووبارە هەوڵبدەوە."
             )
         }
-        item {
-            OutlinedCard(Modifier.fillMaxWidth().clickable { onNavigate(Screen.SEARCH) },shape=RoundedCornerShape(18.dp),colors=CardDefaults.outlinedCardColors(containerColor=MaterialTheme.colorScheme.surface)) {
-                Row(Modifier.padding(horizontal=16.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically) { Icon(Icons.Default.Search,null,tint=MaterialTheme.colorScheme.primary); Spacer(Modifier.width(12.dp)); Text(uiText(language,"ابحث عن المنتجات أو المتاجر…","Search products or stores…","بگەڕێ بۆ بەرهەم یان فرۆشگا…"),color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.weight(1f)); Icon(Icons.Default.Tune,null,tint=MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-        }
-        item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically) { Text(uiText(language,"تسوّق حسب القسم","Shop by category","بەپێی بەشەکان بکڕە"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold); TextButton(onClick={onNavigate(Screen.PRODUCTS)}) { Text(uiText(language,"عرض الكل","View all","هەمووی ببینە")) } } }
-        item {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-                PremiumCategoryCard(Modifier.weight(1f),uiText(language,"المتاجر","Stores","فرۆشگا"),uiText(language,"تجار ومتاجر موثوقة","Trusted sellers","فرۆشیاری متمانەپێکراو"),Icons.Default.Store,MaterialTheme.colorScheme.secondaryContainer){onNavigate(Screen.STORES)}
-                PremiumCategoryCard(Modifier.weight(1f),uiText(language,"استكشاف","Discover","دۆزینەوە"),uiText(language,"أشخاص ومحتوى رائج","People & trends","کەسایەتی و ناوەڕۆکی باو"),Icons.Default.Explore,MaterialTheme.colorScheme.primaryContainer){onNavigate(Screen.SOCIAL_STUDIO)}
-            }
-        }
-        if(isMerchant) item {
-            Card(Modifier.fillMaxWidth().clickable { onNavigate(Screen.REPAIR_PARTS) },shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
-                Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically) { Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.secondary.copy(alpha=.14f),RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center){Icon(Icons.Default.Build,null,tint=MaterialTheme.colorScheme.secondary,modifier=Modifier.size(27.dp))}; Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)){Text(uiText(language,"قسم الصيانة","Repair center","بەشی چاککردنەوە"),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium);Text(uiText(language,"قطع غيار وأدوات ومستلزمات الورش","Parts, tools and workshop supplies","پارچە و ئامراز و پێداویستییەکانی کارگە"),style=MaterialTheme.typography.bodySmall)}; Icon(Icons.Default.ChevronRight,null) }
-            }
-        }
-        item {
-            Card(Modifier.fillMaxWidth().clickable { onNavigate(Screen.COMMERCE_TOOLS) },shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)) {
-                Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically) { Icon(Icons.Default.Explore,null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(30.dp)); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)){Text(uiText(language,"اكتشف المنتجات القريبة وقارن الأسعار","Nearby products & smart comparison","بەرهەمی نزیک و بەراوردی نرخ"),fontWeight=FontWeight.Bold); Text(uiText(language,"قارن حتى 3 منتجات وتابع انخفاض السعر","Compare up to 3 products and track price drops","تا ٣ بەرهەم بەراورد بکە و دابەزینی نرخ بپشکنە"),style=MaterialTheme.typography.bodySmall)}; Icon(Icons.Default.ChevronRight,null) }
-            }
-        }
-        item { Text(uiText(language,"مساحتك الاجتماعية","Your social space","شوێنی کۆمەڵایەتی تۆ"),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold) }
-        item {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                QuickActionCard(Modifier.weight(1f),uiText(language,"الدردشة","Messages","چات"),Icons.Default.Chat,MaterialTheme.colorScheme.primaryContainer){onNavigate(Screen.CHATS)}
-                QuickActionCard(Modifier.weight(1f),"Reels",Icons.Default.PlayCircle,MaterialTheme.colorScheme.tertiaryContainer){onNavigate(Screen.REELS)}
-                QuickActionCard(Modifier.weight(1f),uiText(language,"المجتمع","Community","کۆمەڵگا"),Icons.Default.Groups,MaterialTheme.colorScheme.secondaryContainer){onNavigate(Screen.SOCIAL)}
-            }
-        }
-        item {
-            Card(Modifier.fillMaxWidth().clickable { onNavigate(Screen.SOCIAL_STUDIO) },shape=RoundedCornerShape(20.dp)) {
-                Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically) { Icon(Icons.Default.AutoAwesome,null,tint=MaterialTheme.colorScheme.tertiary,modifier=Modifier.size(28.dp)); Spacer(Modifier.width(12.dp)); Column(Modifier.weight(1f)){Text(uiText(language,"مقترحات تناسبك","Picked for you","پێشنیارە تایبەتەکانت"),fontWeight=FontWeight.Bold);Text(uiText(language,"اكتشف صنّاع محتوى ومتاجر وأفكاراً جديدة","Discover creators, stores and fresh ideas","دروستکەری ناوەڕۆک و فرۆشگا و بیرۆکەی نوێ بدۆزەرەوە"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}; Icon(Icons.Default.ArrowForward,null) }
-            }
-        }
-        item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) { OutlinedButton(onClick={onNavigate(Screen.FOLLOWING)},modifier=Modifier.weight(1f)){Icon(Icons.Default.People,null);Spacer(Modifier.width(5.dp));Text(uiText(language,"المتابَعون","Following","شوێنکەوتووان"))} ; OutlinedButton(onClick={onNavigate(Screen.CART)},modifier=Modifier.weight(1f)){Icon(Icons.Default.ShoppingCart,null);Spacer(Modifier.width(5.dp));Text(uiText(language,"السلة","Cart","سەبەتە"))} } }
     }
+
+    LaunchedEffect(Unit) {
+        loadFeed("following", true)
+        loadHome()
+    }
+
+    val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    val greeting = when {
+        hour < 12 -> uiText(language, "صباح الخير", "Good morning", "بەیانی باش")
+        hour < 18 -> uiText(language, "مساء الخير", "Good afternoon", "دوای نیوەڕۆ باش")
+        else -> uiText(language, "مساء الخير", "Good evening", "ئێوارە باش")
+    }
+
+    val categoryRail = if (categoryNames.isNotEmpty()) categoryNames else homeDefaultCategories(language)
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+        contentPadding = PaddingValues(top = 2.dp, bottom = 26.dp)
+    ) {
+        // ---------------- hero ----------------
+        item {
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp))) {
+                SouqGradientHero(
+                    title = greeting,
+                    subtitle = uiText(
+                        language,
+                        "آلاف المنتجات من متاجر موثوقة حول العالم، بين يديك.",
+                        "Thousands of products from verified stores worldwide.",
+                        "هەزاران بەرهەم لە فرۆشگاکانی متمانەپێکراو لە جیهاندا."
+                    ),
+                    eyebrow = "GLOBAL SOUQ",
+                    showLogo = true
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color.White)
+                            .clickable { onNavigate(Screen.SEARCH) }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(SouqIcons.Search, null, tint = SouqPalette.Petrol, modifier = Modifier.size(20.dp))
+                        Text(
+                            uiText(language, "ابحث عن منتج أو متجر أو حساب…", "Search products, stores, accounts…", "بگەڕێ بۆ بەرهەم، فرۆشگا یان هەژمار…"),
+                            color = SouqPalette.Muted,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            Modifier.size(30.dp).clip(RoundedCornerShape(10.dp)).background(SouqAccentGradient),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Default.Tune, null, tint = Color.White, modifier = Modifier.size(16.dp)) }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            uiText(language, "شحن سريع", "Fast delivery", "گەیاندنی خێرا"),
+                            uiText(language, "دفع آمن", "Secure payment", "پارەدانی پارێزراو"),
+                            uiText(language, "متاجر موثقة", "Verified stores", "فرۆشگای پشتڕاستکراوە")
+                        ).forEach { chip ->
+                            Row(
+                                Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.12f))
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.CheckCircle, null, tint = SouqPalette.Copper, modifier = Modifier.size(13.dp))
+                                Text(chip, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------- quick actions ----------------
+        item {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    SouqQuickAction(uiText(language, "السلة", "Cart", "سەبەتە"), SouqIcons.Bag, { onNavigate(Screen.CART) }, Modifier.weight(1f))
+                    SouqQuickAction(uiText(language, "طلباتي", "Orders", "داواکاری"), Icons.Default.ReceiptLong, { onNavigate(Screen.ORDERS) }, Modifier.weight(1f))
+                    SouqQuickAction(uiText(language, "المحادثات", "Chats", "گفتوگۆ"), SouqIcons.Chat, { onNavigate(Screen.CHATS) }, Modifier.weight(1f))
+                    SouqQuickAction(uiText(language, "ريلز", "Reels", "ڕیلز"), SouqIcons.Reels, { onNavigate(Screen.REELS) }, Modifier.weight(1f))
+                    SouqQuickAction(uiText(language, "المتاجر", "Stores", "فرۆشگا"), SouqIcons.Store, { onNavigate(Screen.STORES) }, Modifier.weight(1f))
+                }
+            }
+        }
+
+        // ---------------- categories ----------------
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SouqSectionBar(
+                    title = uiText(language, "تسوّق حسب الفئة", "Shop by category", "بازاڕکردن بەپێی پۆل"),
+                    subtitle = uiText(language, "اختر فئة لعرض أفضل ما فيها", "Pick a category to see its best", "پۆلێک هەڵبژێرە"),
+                    actionLabel = uiText(language, "عرض الكل", "See all", "بینینی هەموو"),
+                    onAction = { onNavigate(Screen.SEARCH) }
+                )
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(categoryRail.size) { index ->
+                        val name = categoryRail[index]
+                        SouqCategoryChip(
+                            label = name,
+                            icon = homeCategoryIcon(name),
+                            selected = activeCategory == name,
+                            onClick = {
+                                if (activeCategory == name) {
+                                    activeCategory = ""
+                                    categoryProducts = JSONArray()
+                                } else {
+                                    activeCategory = name
+                                    categoryProducts = JSONArray()
+                                    scope.launch {
+                                        categoryLoading = true
+                                        val r = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, name, locale = language) }
+                                        categoryLoading = false
+                                        if (r.ok) categoryProducts = homeProductsOf(r.body)
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---------------- featured stores circles (like the reference design) ----------------
+        if (featuredStores.length() > 0) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SouqSectionBar(
+                        title = uiText(language, "متاجر مميزة", "Featured stores", "فرۆشگای دیار"),
+                        subtitle = uiText(language, "متاجر موثقة تستحق المتابعة", "Trusted stores worth following", "فرۆشگای پشتڕاستکراو"),
+                        actionLabel = uiText(language, "الكل", "All", "هەموو"),
+                        onAction = { onNavigate(Screen.STORES) }
+                    )
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        items(featuredStores.length()) { index ->
+                            val store = featuredStores.optJSONObject(index) ?: JSONObject()
+                            val storeName = store.optString("name").ifBlank { uiText(language, "متجر", "Store", "فرۆشگا") }
+                            val logoUrl = store.optString("logo_url").takeIf { it.startsWith("http") }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.width(76.dp).clickable { onNavigate(Screen.STORES) }
+                            ) {
+                                Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+                                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(SouqPalette.Copper, Color(0xFFB07D1F))), CircleShape))
+                                    Box(Modifier.fillMaxSize().padding(3.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
+                                    Box(Modifier.fillMaxSize().padding(4.dp).clip(CircleShape).background(SouqPalette.Petrol.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
+                                        if (logoUrl != null) AsyncImage(model = ApiClient.mediaDownloadUrl(context, logoUrl), contentDescription = storeName, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                                        else Text(storeName.take(1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = SouqPalette.PetrolSoft)
+                                    }
+                                    if (store.optString("verification_status") == "verified") Box(Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
+                                        Icon(Icons.Default.Check, null, modifier = Modifier.size(9.dp), tint = Color(0xFF071D18))
+                                    }
+                                }
+                                Text(storeName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (homeError.isNotBlank()) {
+            item {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
+                ) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Icon(Icons.Default.CloudOff, null, tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(22.dp))
+                        Text(
+                            homeError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { scope.launch { loadHome() } }) {
+                            Text(uiText(language, "إعادة المحاولة", "Retry", "دووبارە هەوڵبدەوە"), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------- category results ----------------
+        if (activeCategory.isNotBlank()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SouqSectionBar(
+                        title = activeCategory,
+                        subtitle = uiText(language, "نتائج هذه الفئة", "Results in this category", "ئەنجامەکانی ئەم پۆلە"),
+                        actionLabel = uiText(language, "بحث متقدم", "Advanced search", "گەڕانی پێشکەوتوو"),
+                        onAction = { onNavigate(Screen.SEARCH) }
+                    )
+                    if (categoryLoading) {
+                        HomeProductSkeletonRow()
+                    } else if (categoryProducts.length() == 0) {
+                        Text(
+                            uiText(language, "لا توجد منتجات في هذه الفئة حالياً.", "No products in this category yet.", "هێشتا بەرهەم لەم پۆلەدا نییە."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        HomeProductRail(categoryProducts, language) { onNavigate(Screen.SEARCH) }
+                    }
+                }
+            }
+        }
+
+        // ---------------- trending ----------------
+        if (trending.length() > 0 || homeLoading) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SouqSectionBar(
+                        title = uiText(language, "الأكثر مبيعاً", "Best sellers", "زۆرترین فرۆشتن"),
+                        subtitle = uiText(language, "منتجات يشتريها الناس الآن", "What people are buying now", "ئەوەی خەڵک ئێستا دەیكڕن"),
+                        actionLabel = uiText(language, "عرض الكل", "See all", "بینینی هەموو"),
+                        onAction = { onNavigate(Screen.SEARCH) }
+                    )
+                    if (trending.length() == 0) HomeProductSkeletonRow() else HomeProductRail(trending, language) { onNavigate(Screen.SEARCH) }
+                }
+            }
+        }
+
+        // ---------------- picks for you: 2-column product grid (like the reference design) ----------------
+        if (trending.length() > 0) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SouqSectionBar(
+                        title = uiText(language, "مختارات لك", "Picked for you", "هەڵبژاردە بۆ تۆ"),
+                        subtitle = uiText(language, "منتجات من كل المتاجر في شبكة واحدة", "Products from all stores in one grid", "بەرهەم لە هەموو فرۆشگاکان"),
+                        actionLabel = uiText(language, "عرض الكل", "See all", "بینینی هەموو"),
+                        onAction = { onNavigate(Screen.SEARCH) }
+                    )
+                    val gridItems = trending
+                    (0 until minOf(6, gridItems.length())).chunked(2).forEach { rowIndexes ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rowIndexes.forEach { index ->
+                                val product = gridItems.optJSONObject(index) ?: JSONObject()
+                                val title = product.optString("title").ifBlank { uiText(language, "منتج", "Product", "بەرهەم") }
+                                val currency = product.optString("currency_code").ifBlank { "USD" }
+                                SouqProductCard(
+                                    title = title,
+                                    storeName = product.optString("store_name"),
+                                    priceText = homePriceText(product, currency),
+                                    modifier = Modifier.weight(1f),
+                                    imageUrl = homeProductImage(product),
+                                    rating = product.optString("average_rating").takeIf { it.isNotBlank() && it != "null" && it != "0.0" },
+                                    badge = product.optString("badge").takeIf { it.isNotBlank() && it != "null" },
+                                    onClick = { onNavigate(Screen.SEARCH) }
+                                )
+                            }
+                            if (rowIndexes.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------- fresh arrivals ----------------
+        if (fresh.length() > 0) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SouqSectionBar(
+                        title = uiText(language, "وصل حديثاً", "New arrivals", "نوێ گەیشتوو"),
+                        subtitle = uiText(language, "أحدث ما أضافه التجّار", "The latest from sellers", "نوێترین شتی فرۆشیارەکان"),
+                        actionLabel = uiText(language, "عرض الكل", "See all", "بینینی هەموو"),
+                        onAction = { onNavigate(Screen.SEARCH) }
+                    )
+                    HomeProductRail(fresh, language) { onNavigate(Screen.SEARCH) }
+                }
+            }
+        }
+
+        // ---------------- reels ----------------
+        if (reelItems.length() > 0) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SouqSectionBar(
+                        title = uiText(language, "ريلز المتاجر", "Store reels", "ڕیلزی فرۆشگاکان"),
+                        subtitle = uiText(language, "شاهد المنتجات بالفيديو", "See products in motion", "بەرهەمەکان بە ڤیدیۆ ببینە"),
+                        actionLabel = uiText(language, "الكل", "All", "هەموو"),
+                        onAction = { onNavigate(Screen.REELS) }
+                    )
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(reelItems.length()) { index ->
+                            val reel = reelItems.optJSONObject(index) ?: JSONObject()
+                            val thumb = reel.optString("thumbnail_url").takeIf { it.startsWith("http") }
+                            val caption = reel.optString("caption").ifBlank { uiText(language, "ريل", "Reel", "ڕیل") }
+                            Box(
+                                Modifier.width(126.dp).height(184.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(SouqPalette.PetrolDeep)
+                                    .clickable { onNavigate(Screen.REELS) }
+                            ) {
+                                if (thumb != null) {
+                                    AsyncImage(
+                                        model = thumb,
+                                        contentDescription = caption,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
+                                    )
+                                )
+                                Box(
+                                    Modifier.align(Alignment.Center).size(40.dp)
+                                        .background(Color.White.copy(alpha = 0.22f), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+                                Text(
+                                    caption,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---------------- promo carousel ----------------
+        item {
+            val circle = androidx.compose.foundation.shape.CircleShape
+            val promos = listOf(
+                Pair(
+                    Triple(
+                        SouqIcons.Store,
+                        if (isMerchant) uiText(language, "أدر متجرك باحتراف", "Run your store like a pro", "فرۆشگاکەت بە پیشەیی بەڕێوەببە")
+                        else uiText(language, "افتح متجرك على GLOBAL SOUQ", "Open your store on GLOBAL SOUQ", "فرۆشگاکەت لە GLOBAL SOUQ بکەرەوە"),
+                        uiText(language, "أدوات بيع وتحليلات في مكان واحد.", "Selling tools and analytics in one place.", "ئامرازی فرۆشتن و شیکاری لە یەک شوێن.")
+                    ),
+                    Screen.MERCHANT_STUDIO
+                ),
+                Pair(
+                    Triple(
+                        SouqIcons.Bag,
+                        uiText(language, "آلاف المنتجات بين يديك", "Thousands of products at hand", "هەزاران بەرهەم لە دەستدا"),
+                        uiText(language, "من متاجر موثوقة حول العالم.", "From verified stores worldwide.", "لە فرۆشگای متمانەپێکراو لە جیهاندا.")
+                    ),
+                    Screen.SEARCH
+                ),
+                Pair(
+                    Triple(
+                        SouqIcons.Reels,
+                        uiText(language, "تسوّق بالفيديو", "Shop with video", "بازاڕکردن بە ڤیدیۆ"),
+                        uiText(language, "شاهد الريلز واكتشف الجديد.", "Watch reels and find what's new.", "ڕیلز ببینە و نوێ بدۆزەوە.")
+                    ),
+                    Screen.REELS
+                )
+            )
+            val promoPager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { promos.size })
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(4200)
+                    promoPager.animateScrollToPage((promoPager.currentPage + 1) % promos.size)
+                }
+            }
+            Box {
+                androidx.compose.foundation.pager.HorizontalPager(
+                    state = promoPager,
+                    modifier = Modifier.fillMaxWidth()
+                ) { page ->
+                    val (promo, target) = promos[page]
+                    val (icon, title, sub) = promo
+                    Box(
+                        Modifier.fillMaxWidth().height(128.dp)
+                            .clip(RoundedCornerShape(26.dp))
+                            .background(SouqBrandGradient)
+                            .clickable { onNavigate(target) }
+                    ) {
+                        Box(
+                            Modifier.align(Alignment.TopEnd).offset(x = 30.dp, y = (-26).dp).size(110.dp)
+                                .background(SouqPalette.Copper.copy(alpha = 0.22f), circle)
+                        )
+                        Box(
+                            Modifier.align(Alignment.BottomStart).offset(x = (-22).dp, y = 22.dp).size(92.dp)
+                                .background(Color.White.copy(alpha = 0.07f), circle)
+                        )
+                        Row(
+                            Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            Box(
+                                Modifier.size(50.dp).background(Color.White.copy(alpha = 0.15f), RoundedCornerShape(16.dp)),
+                                contentAlignment = Alignment.Center
+                            ) { Icon(icon, null, tint = SouqPalette.Copper, modifier = Modifier.size(26.dp)) }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(
+                                    title,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    sub,
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Box(
+                                Modifier.clip(RoundedCornerShape(50)).background(SouqAccentGradient)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    uiText(language, "اكتشف", "Explore", "دۆزینەوە"),
+                                    color = Color(0xFF241A02),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    repeat(promos.size) { i ->
+                        Box(
+                            Modifier.size(width = if (promoPager.currentPage == i) 18.dp else 6.dp, height = 6.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (promoPager.currentPage == i) SouqPalette.Copper else Color.White.copy(alpha = 0.4f))
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---------------- community ----------------
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SouqSectionBar(
+                    title = uiText(language, "المجتمع", "Community", "کۆمەڵگا"),
+                    subtitle = uiText(language, "منشورات التجّار والمشترين", "Posts from sellers and buyers", "بابەتی فرۆشیار و کڕیار"),
+                    actionLabel = uiText(language, "استكشف", "Discover", "دۆزینەوە"),
+                    onAction = { onNavigate(Screen.SOCIAL) }
+                )
+                SouqSegmented(
+                    options = listOf(
+                        uiText(language, "المتابَعون", "Following", "شوێنکەوتووان"),
+                        uiText(language, "لك", "For you", "بۆ تۆ")
+                    ),
+                    selectedIndex = if (feedMode == "following") 0 else 1,
+                    onSelect = { index ->
+                        val key = if (index == 0) "following" else "trending"
+                        if (feedMode != key) {
+                            feedMode = key
+                            loadFeed(key, false)
+                        }
+                    }
+                )
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth().clip(RoundedCornerShape(50)), color = MaterialTheme.colorScheme.secondary)
+            }
+        }
+
+        if (feedItems.length() == 0 && !loading && status.isNotBlank()) {
+            item {
+                SouqEmptyState(
+                    Icons.Default.People,
+                    uiText(language, "لا منشورات", "No posts", "بابەت نییە"),
+                    status
+                )
+            }
+        }
+
+        items(feedItems.length()) { index ->
+            val entry = feedItems.optJSONObject(index) ?: JSONObject()
+            val postId = entry.optString("id")
+            val isReel = entry.optString("content_type") == "reel"
+            val author = entry.optString("display_name").ifBlank { entry.optString("username").ifBlank { entry.optString("store_name").ifBlank { "GLOBAL SOUQ" } } }
+            val handle = entry.optString("username").ifBlank { entry.optString("store_name") }
+            val liked = likedPosts[postId] == true
+            val saved = savedPosts[postId] == true
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SouqAvatarInitial(author, 42.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(author, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text(
+                                if (handle.isNotBlank()) "@$handle" else formatIso(entry.optString("created_at"), "yyyy-MM-dd"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isReel) Box(
+                            Modifier.clip(RoundedCornerShape(50))
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text("Reels", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    val text = entry.optString("body").ifBlank { entry.optString("caption") }
+                    if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium)
+                    if (isReel) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SouqPalette.PetrolDeep)
+                                .clickable { onNavigate(Screen.REELS) }.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(SouqIcons.Reels, null, tint = SouqPalette.Copper, modifier = Modifier.size(26.dp))
+                            Text(
+                                uiText(language, "شاهد الفيديو في الريلز", "Watch this video in Reels", "ڤیدیۆکە لە ڕیڵز ببینە"),
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        val postMedia = entry.optJSONArray("media") ?: JSONArray()
+                        (0 until postMedia.length()).forEach { mediaIndex ->
+                            val mediaId = postMedia.optString(mediaIndex)
+                            if (mediaId.isNotBlank()) Box(Modifier.clip(RoundedCornerShape(18.dp))) { SocialMediaImage(mediaId) }
+                        }
+                    }
+                    if (entry.optString("store_id").isNotBlank() && entry.optString("store_id") != "null") {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.08f))
+                                .clickable { onNavigate(Screen.STORES) }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(SouqIcons.Store, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                uiText(language, "متجر مرتبط", "Linked store", "فرۆشگای پەیوەندیدار"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    if (!isReel && postId.isNotBlank()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = {
+                                val newState = !liked
+                                likedPosts[postId] = newState
+                                scope.launch { val r = withContext(Dispatchers.IO) { ApiClient.likeSocialPost(context, postId, newState) }; if (!r.ok) likedPosts[postId] = !newState }
+                            }) {
+                                Icon(
+                                    if (liked) SouqIcons.HeartFilled else SouqIcons.Heart,
+                                    uiText(language, "إعجاب", "Like", "پەسەند"),
+                                    tint = if (liked) Color(0xFFE5484D) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text("${entry.optInt("like_count") + (if (liked) 1 else 0)}", style = MaterialTheme.typography.labelMedium)
+                            Spacer(Modifier.width(8.dp))
+                            IconButton(onClick = {
+                                commentPostId = postId
+                                comments = JSONArray()
+                                scope.launch { val r = withContext(Dispatchers.IO) { ApiClient.socialPostComments(context, postId) }; if (r.ok) try { comments = JSONArray(r.body) } catch (_: Exception) { } }
+                            }) {
+                                Icon(SouqIcons.Chat, uiText(language, "تعليقات", "Comments", "لێدوان"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("${entry.optInt("comment_count")}", style = MaterialTheme.typography.labelMedium)
+                            Spacer(Modifier.weight(1f))
+                            IconButton(onClick = {
+                                val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "GLOBAL SOUQ: " + text.take(140))
+                                try { context.startActivity(Intent.createChooser(intent, uiText(language, "مشاركة المنشور", "Share post", "بڵاوکردنەوە"))) } catch (_: Exception) { }
+                                scope.launch { withContext(Dispatchers.IO) { ApiClient.shareSocialPost(context, postId) } }
+                            }) {
+                                Icon(SouqIcons.Share, uiText(language, "مشاركة", "Share", "بڵاوکردنەوە"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = {
+                                val newState = !saved
+                                savedPosts[postId] = newState
+                                scope.launch { val r = withContext(Dispatchers.IO) { ApiClient.saveSocialPost(context, postId, newState) }; if (!r.ok) savedPosts[postId] = !newState }
+                            }) {
+                                Icon(
+                                    if (saved) SouqIcons.BookmarkFilled else SouqIcons.Bookmark,
+                                    uiText(language, "حفظ", "Save", "پاشەکەوت"),
+                                    tint = if (saved) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (commentPostId.isNotBlank()) AlertDialog(
+        onDismissRequest = { commentPostId = ""; commentDraft = "" },
+        shape = RoundedCornerShape(28.dp),
+        title = { Text(uiText(language, "التعليقات", "Comments", "لێدوانەکان")) },
+        text = {
+            Column(Modifier.heightIn(max = 380.dp)) {
+                LazyColumn(Modifier.weight(1f, false)) {
+                    items(comments.length()) { i ->
+                        val c = comments.optJSONObject(i) ?: JSONObject()
+                        Column(Modifier.padding(vertical = 6.dp)) {
+                            Text(c.optString("display_name").ifBlank { c.optString("username") }.ifBlank { "—" }, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium)
+                            Text(c.optString("body"))
+                        }
+                    }
+                }
+                if (comments.length() == 0) Text(
+                    uiText(language, "كن أول من يعلّق", "Be the first to comment", "یەکەم کەس بە کە لێدوان بدات"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    commentDraft,
+                    { commentDraft = it },
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    label = { Text(uiText(language, "اكتب تعليقاً", "Write a comment", "لێدوانێک بنووسە")) }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = commentDraft.isNotBlank(), onClick = {
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { ApiClient.commentSocialPost(context, commentPostId, commentDraft.trim()) }
+                    if (r.ok) {
+                        commentDraft = ""
+                        val refreshed = withContext(Dispatchers.IO) { ApiClient.socialPostComments(context, commentPostId) }
+                        if (refreshed.ok) try { comments = JSONArray(refreshed.body) } catch (_: Exception) { }
+                    }
+                }
+            }) { Text(uiText(language, "نشر", "Post", "بڵاوکردنەوە")) }
+        },
+        dismissButton = { TextButton(onClick = { commentPostId = ""; commentDraft = "" }) { Text(uiText(language, "إغلاق", "Close", "داخستن")) } }
+    )
+}
+
+/** Horizontal product carousel used by the home page sections. */
+@Composable
+private fun HomeProductRail(items: JSONArray, language: String, onOpen: () -> Unit) {
+    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(items.length()) { index ->
+            val product = items.optJSONObject(index) ?: JSONObject()
+            val title = product.optString("title").ifBlank { uiText(language, "منتج", "Product", "بەرهەم") }
+            val store = product.optString("store_name")
+            val currency = product.optString("currency_code").ifBlank { "USD" }
+            val price = homePriceText(product, currency)
+            val rating = product.optString("average_rating").takeIf { it.isNotBlank() && it != "null" && it != "0.0" }
+            val badge = product.optString("badge").takeIf { it.isNotBlank() && it != "null" }
+            SouqProductCard(
+                title = title,
+                storeName = store,
+                priceText = price,
+                modifier = Modifier.width(172.dp),
+                imageUrl = homeProductImage(product),
+                rating = rating,
+                badge = badge,
+                onClick = onOpen
+            )
+        }
+    }
+}
+
+/** Lightweight shimmer-style placeholder shown while the first product page loads. */
+@Composable
+private fun HomeProductSkeletonRow() {
+    val base = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        items(3) {
+            Column(
+                Modifier.width(172.dp).clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surface).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(16.dp)).background(base))
+                Box(Modifier.fillMaxWidth(0.85f).height(12.dp).clip(RoundedCornerShape(6.dp)).background(base))
+                Box(Modifier.fillMaxWidth(0.55f).height(10.dp).clip(RoundedCornerShape(5.dp)).background(base))
+                Box(Modifier.fillMaxWidth(0.4f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(base))
+            }
+        }
+    }
+}
+
+/** Extracts a product array from any of the shapes the API may return. */
+private fun homeProductsOf(body: String): JSONArray = runCatching {
+    val trimmed = body.trim()
+    if (trimmed.startsWith("[")) JSONArray(trimmed)
+    else {
+        val obj = JSONObject(trimmed)
+        obj.optJSONArray("products") ?: obj.optJSONArray("items") ?: obj.optJSONArray("results") ?: JSONArray()
+    }
+}.getOrDefault(JSONArray())
+
+/** Extracts the reels array from the reels endpoint payload. */
+private fun homeReelsOf(body: String): JSONArray = runCatching {
+    val trimmed = body.trim()
+    if (trimmed.startsWith("[")) JSONArray(trimmed)
+    else {
+        val obj = JSONObject(trimmed)
+        obj.optJSONArray("reels") ?: obj.optJSONArray("items") ?: obj.optJSONArray("data") ?: JSONArray()
+    }
+}.getOrDefault(JSONArray())
+
+/** Reads category labels defensively; falls back to an empty list. */
+private fun homeCategoryLabels(body: String): List<String> = runCatching {
+    val trimmed = body.trim()
+    val array = if (trimmed.startsWith("[")) JSONArray(trimmed) else {
+        val obj = JSONObject(trimmed)
+        obj.optJSONArray("categories") ?: obj.optJSONArray("items") ?: obj.optJSONArray("data") ?: JSONArray()
+    }
+    (0 until array.length()).mapNotNull { index ->
+        val item = array.optJSONObject(index) ?: return@mapNotNull null
+        item.optString("name").ifBlank { item.optString("label") }.ifBlank { item.optString("title") }.ifBlank { item.optString("slug") }.takeIf { it.isNotBlank() }
+    }.distinct().take(12)
+}.getOrDefault(emptyList())
+
+/** Curated category rail used until the server returns its own taxonomy. */
+private fun homeDefaultCategories(language: String): List<String> = listOf(
+    uiText(language, "إلكترونيات", "Electronics", "ئەلیکترۆنی"),
+    uiText(language, "أزياء", "Fashion", "جلوبەرگ"),
+    uiText(language, "منزل", "Home", "ماڵ"),
+    uiText(language, "جمال", "Beauty", "جوانی"),
+    uiText(language, "رياضة", "Sports", "وەرزش"),
+    uiText(language, "سيارات", "Cars", "ئۆتۆمبێل"),
+    uiText(language, "كتب", "Books", "کتێب"),
+    uiText(language, "أطفال", "Kids", "منداڵان")
+)
+
+/** Maps a category label to a representative icon. */
+private fun homeCategoryIcon(label: String): androidx.compose.ui.graphics.vector.ImageVector {
+    val key = label.lowercase()
+    return when {
+        key.contains("elect") || key.contains("إلكتر") || key.contains("ئەلیکتر") || key.contains("phone") || key.contains("هاتف") -> Icons.Default.Devices
+        key.contains("fashion") || key.contains("أزياء") || key.contains("جلوب") || key.contains("cloth") || key.contains("ملابس") -> Icons.Default.Checkroom
+        key.contains("home") || key.contains("منزل") || key.contains("ماڵ") || key.contains("furnit") || key.contains("أثاث") -> Icons.Default.Chair
+        key.contains("beauty") || key.contains("جمال") || key.contains("جوانی") || key.contains("cosmet") -> Icons.Default.Spa
+        key.contains("sport") || key.contains("رياض") || key.contains("وەرزش") -> Icons.Default.SportsSoccer
+        key.contains("car") || key.contains("سيار") || key.contains("ئۆتۆ") -> Icons.Default.DirectionsCar
+        key.contains("book") || key.contains("كتب") || key.contains("کتێب") -> Icons.Default.MenuBook
+        key.contains("kid") || key.contains("أطفال") || key.contains("منداڵ") || key.contains("toy") -> Icons.Default.Toys
+        key.contains("pet") || key.contains("حيوان") -> Icons.Default.Pets
+        key.contains("food") || key.contains("طعام") || key.contains("غذ") -> Icons.Default.Restaurant
+        else -> Icons.Default.Category
+    }
+}
+
+/** Best-effort image URL for a product payload. */
+private fun homeProductImage(product: JSONObject): String? {
+    val direct = product.optString("image_url").ifBlank { product.optString("thumbnail_url") }.ifBlank { product.optString("media_url") }
+    if (direct.startsWith("http")) return direct
+    val media = product.optJSONArray("media") ?: return null
+    for (i in 0 until media.length()) {
+        val value = media.optString(i)
+        if (value.startsWith("http")) return value
+    }
+    return null
+}
+
+/** Formats a minor-unit price with its currency code. */
+private fun homePriceText(product: JSONObject, currency: String): String {
+    val minor = product.optLong("price_minor", -1L)
+    if (minor < 0) {
+        val raw = product.optString("price")
+        return if (raw.isBlank() || raw == "null") "—" else "$raw $currency"
+    }
+    return "${formatMinor(minor)} $currency"
 }
 
 @Composable
 private fun PremiumCategoryCard(modifier: Modifier, title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onClick: () -> Unit) {
     Card(modifier.heightIn(min=132.dp).clickable(onClick=onClick),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)) {
         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(46.dp).background(tint,RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center){Icon(icon,null,tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(27.dp))}
+            Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.primaryContainer,RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center){Icon(icon,null,tint=MaterialTheme.colorScheme.onPrimaryContainer,modifier=Modifier.size(27.dp))}
             Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
             Text(subtitle,style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -2265,12 +4432,17 @@ private fun PremiumCategoryCard(modifier: Modifier, title: String, subtitle: Str
 
 @Composable
 private fun QuickActionCard(modifier: Modifier, title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onClick: () -> Unit) {
-    Card(modifier.clickable(onClick=onClick),shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=tint)) {
-        Column(Modifier.fillMaxWidth().padding(vertical=14.dp,horizontal=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(7.dp)) { Icon(icon,null,modifier=Modifier.size(25.dp),tint=MaterialTheme.colorScheme.primary); Text(title,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold,maxLines=1) }
+    Card(modifier.clickable(onClick=onClick),shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+        Column(Modifier.fillMaxWidth().padding(vertical=14.dp,horizontal=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),contentAlignment=Alignment.Center){
+                Icon(icon,null,modifier=Modifier.size(22.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Text(title,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold,maxLines=1,color=MaterialTheme.colorScheme.onSurface)
+        }
     }
 }
 
-private fun uiText(language: String, arabic: String, english: String, kurdish: String = arabic): String = when(language) {
+internal fun uiText(language: String, arabic: String, english: String, kurdish: String = arabic): String = when(language) {
     "en" -> english
     "ku" -> kurdish
     else -> arabic
@@ -2290,6 +4462,11 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
     var selectedStoreId by remember { mutableStateOf("") }
     var storeProfile by remember { mutableStateOf(JSONObject()) }
     var selectedProduct by remember { mutableStateOf(JSONObject()) }
+    var productQty by remember { mutableIntStateOf(1) }
+    var productQuery by remember { mutableStateOf("") }
+    var productSort by remember { mutableStateOf("default") }
+    LaunchedEffect(selectedProduct.optString("product_id")) { productQty = 1 }
+    BackHandler(enabled = selectedStoreId.isNotBlank()) { if (selectedProduct.length() > 0) selectedProduct = JSONObject() else { selectedStoreId = ""; storeProfile = JSONObject(); selectedProduct = JSONObject() } }
     var storeReviewData by remember { mutableStateOf(JSONObject()) }
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -2311,10 +4488,22 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
         } else storeReviewData = JSONObject()
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("اكتشف المتاجر المعتمدة", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { query = it }, Modifier.weight(1f), label = { Text("ابحث عن متجر أو منتج") })
-            TextButton(enabled = !busy && query.trim().length >= 2, onClick = {
+        SouqPageHeader("المتاجر المعتمدة", "اعثر على تجار موثوقين وتصفّح منتجاتهم", eyebrow = "STORES")
+        // شريط الثقة: يشرح لماذا هذه المتاجر موثوقة
+        Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(SouqBrandGradient).padding(horizontal = 16.dp, vertical = 13.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                    Icon(SouqIcons.Store, null, Modifier.size(21.dp), tint = Color(0xFFF2C14E))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("تجار موثوقون ومُتحقق منهم", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    Text("كل متجر يُراجَع قبل الاعتماد، وتقييمات الشراء موثّقة", color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        val runSearch: (String) -> Unit = { term ->
+            val trimmed = term.trim()
+            if (!busy && trimmed.length >= 2) {
                 scope.launch {
                     busy = true
                     selectedStoreId = ""
@@ -2323,7 +4512,7 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
                     stores = JSONArray()
                     status = "جارٍ البحث عن المتاجر..."
                     try {
-                        val result = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, query.trim(), locale = language) }
+                        val result = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, trimmed, locale = language) }
                         if (result.ok) {
                             try {
                                 stores = JSONObject(result.body).optJSONArray("stores") ?: JSONArray()
@@ -2337,9 +4526,57 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
                         status = "تعذر الاتصال بالخادم أثناء البحث عن المتاجر."
                     } finally { busy = false }
                 }
-            }) { Text("بحث") }
+            }
         }
-        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                query, { query = it },
+                Modifier.weight(1f),
+                placeholder = { Text("ابحث عن متجر أو منتج") },
+                shape = RoundedCornerShape(18.dp),
+                singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { runSearch(query) }),
+                leadingIcon = { Icon(SouqIcons.Search, null) },
+                trailingIcon = { if (query.isNotBlank()) IconButton(onClick = { query = "" }) { Icon(Icons.Default.Close, "مسح البحث", Modifier.size(18.dp)) } }
+            )
+            Button(
+                enabled = !busy && query.trim().length >= 2,
+                onClick = { runSearch(query) },
+                modifier = Modifier.height(56.dp),
+                shape = RoundedCornerShape(18.dp)
+            ) { Text("بحث", fontWeight = FontWeight.Bold) }
+        }
+        if (selectedStoreId.isBlank()) androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(listOf("إلكترونيات", "أزياء", "عطور", "إكسسوارات", "منزل", "جمال")) { term ->
+                SuggestionChip(onClick = { query = term; runSearch(term) }, label = { Text(term, fontWeight = FontWeight.SemiBold) }, shape = RoundedCornerShape(50))
+            }
+        }
+        if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        if (busy && selectedStoreId.isBlank()) {
+            // هياكل تحميل بدل شاشة فارغة أثناء البحث
+            repeat(3) {
+                Box(Modifier.fillMaxWidth().height(84.dp).clip(RoundedCornerShape(20.dp)).background(SouqPalette.LightStone.copy(alpha = 0.55f))) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(SouqPalette.Muted.copy(alpha = 0.25f)))
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(Modifier.size(width = 150.dp, height = 14.dp).clip(RoundedCornerShape(7.dp)).background(SouqPalette.Muted.copy(alpha = 0.25f)))
+                            Box(Modifier.size(width = 220.dp, height = 10.dp).clip(RoundedCornerShape(5.dp)).background(SouqPalette.Muted.copy(alpha = 0.18f)))
+                        }
+                    }
+                }
+            }
+        }
+        if (!busy && selectedStoreId.isBlank() && stores.length() == 0 && status.startsWith("تم العثور على 0")) {
+            // حالة فارغة أنيقة عند عدم وجود نتائج
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)).padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.size(64.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                    Icon(SouqIcons.Search, null, Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                Text("لا توجد متاجر مطابقة", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                Text("جرّب كلمة أقصر أو تصفّح الاقتراحات بالأعلى", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (selectedStoreId.isBlank()) {
             (0 until stores.length()).forEach { idx ->
                 val store = stores.optJSONObject(idx) ?: JSONObject()
@@ -2366,16 +4603,37 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
                             } finally { busy = false }
                         }
                     }
-                }) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(store.optString("name"), fontWeight = FontWeight.Bold)
-                        Text(store.optString("description"), maxLines = 2)
-                        Text("${store.optInt("product_count")} منتج • ${store.optString("verification_status")}", style = MaterialTheme.typography.labelSmall)
+                }, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Box {
+                            SouqAvatarInitial(store.optString("name"), 54.dp)
+                            if (store.optString("verification_status") == "verified") {
+                                Box(Modifier.align(Alignment.BottomEnd).size(18.dp).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Check, null, Modifier.size(11.dp), tint = Color.White)
+                                }
+                            }
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(store.optString("name"), fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+                                if (store.optString("verification_status") == "verified") {
+                                    Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                        Text("موثّق", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            Text(store.optString("description"), maxLines = 2, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(SouqIcons.Bag, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                                Text("${store.optInt("product_count")} منتج", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
                     }
                 }
             }
         } else {
-            TextButton(onClick = { selectedStoreId = ""; storeProfile = JSONObject(); selectedProduct = JSONObject() }) { Text("← العودة إلى المتاجر") }
+            TextButton(onClick = { selectedStoreId = ""; storeProfile = JSONObject(); selectedProduct = JSONObject() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(uiText(language, "العودة إلى المتاجر", "Back to stores", "گەڕانەوە بۆ فرۆشگاکان")) }
             Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
                 Text(storeProfile.optString("name"), modifier=Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 Box {
@@ -2387,14 +4645,19 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
                 }
             }
             val cover = storeProfile.optString("cover_url")
-            if (cover.startsWith("https://")) AsyncImage(model = ApiClient.resolveReelMediaUrl(context, cover), contentDescription = "غلاف المتجر", modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp), contentScale = ContentScale.Crop)
+            if (cover.startsWith("https://")) AsyncImage(model = ApiClient.resolveReelMediaUrl(context, cover), contentDescription = "غلاف المتجر", modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp).clip(RoundedCornerShape(22.dp)), contentScale = ContentScale.Crop)
             val logo = storeProfile.optString("logo_url")
-            if (logo.startsWith("https://")) AsyncImage(model = ApiClient.resolveReelMediaUrl(context, logo), contentDescription = "شعار المتجر", modifier = Modifier.size(88.dp), contentScale = ContentScale.Crop)
+            if (logo.startsWith("https://")) AsyncImage(model = ApiClient.resolveReelMediaUrl(context, logo), contentDescription = "شعار المتجر", modifier = Modifier.size(88.dp).clip(RoundedCornerShape(24.dp)), contentScale = ContentScale.Crop)
             Text(storeProfile.optString("description"))
-            Text("${if (storeProfile.optBoolean("merchant_badge")) "✓ تاجر معتمد" else "متجر"} • ${if (storeProfile.optString("verification_status") == "verified") "موثّق" else "غير موثّق"}")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val verified = storeProfile.optString("verification_status") == "verified"
+                val merchantBadge = storeProfile.optBoolean("merchant_badge")
+                Box(Modifier.clip(RoundedCornerShape(50)).background(if (merchantBadge) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 5.dp)) { Text(if (merchantBadge) "✓ تاجر معتمد" else "متجر", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+                Box(Modifier.clip(RoundedCornerShape(50)).background(if (verified) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer).padding(horizontal = 12.dp, vertical = 5.dp)) { Text(if (verified) "موثّق" else "غير موثّق", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
+            }
             val reviewSummary=storeReviewData.optJSONObject("summary")?:JSONObject()
             if(reviewSummary.optInt("review_count")>0) {
-                Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
+                Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                         Text("⭐ ${reviewSummary.optString("overall")} / 5 • ${reviewSummary.optInt("review_count")} تقييم",fontWeight=FontWeight.Bold)
                         Text("${reviewSummary.optInt("verified_count")} عملية شراء موثقة",style=MaterialTheme.typography.labelSmall)
@@ -2406,7 +4669,14 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
                 (0 until minOf(recentReviews.length(),3)).forEach { reviewIndex -> val review=recentReviews.optJSONObject(reviewIndex)?:JSONObject(); Text("✓ شراء موثق • الجودة ${review.optInt("product_quality")}/5 • التوصيل ${review.optInt("delivery_speed")}/5",style=MaterialTheme.typography.labelSmall); if(review.optString("body").isNotBlank()&&review.optString("body")!="null") Text(review.optString("body"),style=MaterialTheme.typography.bodySmall) }
             } else Text("لا توجد تقييمات موثقة لهذا المتجر بعد.",style=MaterialTheme.typography.bodySmall)
 
-            Text("${storeProfile.optLong("follower_count")} متابع • ${storeProfile.optInt("product_count")} منتج")
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                listOf(storeProfile.optLong("follower_count").toString() to uiText(language, "متابع", "Followers", "شوێنکەوتوو"), storeProfile.optInt("product_count").toString() to uiText(language, "منتج", "Products", "بەرهەم")).forEach { (value, label) ->
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)).padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(value, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
             if (storeProfile.optString("contact_phone").isNotBlank() && storeProfile.optString("contact_phone") != "null") Text("التواصل: ${storeProfile.optString("contact_phone")}")
             if (storeProfile.optString("address").isNotBlank() && storeProfile.optString("address") != "null") Text("العنوان: ${storeProfile.optString("address")}")
             Button(enabled = !busy && selectedStoreId.isNotBlank(), onClick = { scope.launch {
@@ -2416,24 +4686,39 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
                     if (r.ok) onNavigate(Screen.CHATS) else status = "تعذر بدء محادثة مع المتجر (${r.code}): ${r.body}"
                 } catch (_: Exception) { status = "تعذر الاتصال بالخادم لبدء المحادثة." }
                 finally { busy = false }
-            } }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "جارٍ التنفيذ..." else "مراسلة المتجر") }
-            Text("أوقات العمل: ${(storeProfile.optJSONObject("opening_hours") ?: JSONObject()).toString()}", style = MaterialTheme.typography.bodySmall)
+            } }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) { Icon(SouqIcons.Chat, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(if (busy) "جارٍ التنفيذ..." else uiText(language, "مراسلة المتجر", "Message store", "نامە بنێرە بۆ فرۆشگا"), fontWeight = FontWeight.Bold) }
+            val hours = storeProfile.optJSONObject("opening_hours") ?: JSONObject()
+            if (hours.length() > 0) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(uiText(language, "أوقات العمل", "Opening hours", "کاتی کار"), fontWeight = FontWeight.Bold)
+                hours.keys().forEach { key -> Text("$key: ${hours.optString(key)}", style = MaterialTheme.typography.bodySmall) }
+            }
             val links = storeProfile.optJSONObject("social_links") ?: JSONObject()
-            (listOf("instagram", "tiktok", "facebook", "youtube", "website")).forEach { key -> if (links.optString(key).startsWith("https://")) Text("$key: ${links.optString(key)}", style = MaterialTheme.typography.bodySmall) }
+            (listOf("instagram", "tiktok", "facebook", "youtube", "website")).forEach { key -> val link = links.optString(key); if (link.startsWith("https://")) Text(key.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.clickable { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } catch (_: Exception) { } }) }
             val promotions = storeProfile.optJSONArray("active_promotions") ?: JSONArray()
             if (promotions.length() > 0) {
                 Text("العروض الحالية", fontWeight = FontWeight.Bold)
-                (0 until promotions.length()).forEach { idx -> val item = promotions.optJSONObject(idx) ?: JSONObject(); Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) { Text(item.optString("title"), fontWeight = FontWeight.SemiBold); Text(item.optString("description")); Text(item.optString("promotion_type"), style = MaterialTheme.typography.labelSmall) } } }
+                (0 until promotions.length()).forEach { idx -> val item = promotions.optJSONObject(idx) ?: JSONObject(); Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer)) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) { Text(item.optString("title"), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onTertiaryContainer); Text(item.optString("description"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer); Text(item.optString("promotion_type"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.7f)) } } }
             }
             val coupons = storeProfile.optJSONArray("active_coupons") ?: JSONArray()
             if (coupons.length() > 0) {
                 Text("كوبونات الخصم", fontWeight = FontWeight.Bold)
-                (0 until coupons.length()).forEach { idx -> val item = coupons.optJSONObject(idx) ?: JSONObject(); Text("${item.optString("code")} — ${item.optString("title")} — ${item.optLong("discount_value")} ${item.optString("discount_type")}") }
+                (0 until coupons.length()).forEach { idx -> val item = coupons.optJSONObject(idx) ?: JSONObject(); Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { Text(item.optString("code"), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.secondary); Text("${item.optString("title")} — ${item.optLong("discount_value")} ${item.optString("discount_type")}", style = MaterialTheme.typography.bodySmall) } }
             }
-            Text("منتجات المتجر", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            SouqSectionHeader(uiText(language, "منتجات المتجر", "Store products", "بەرهەمەکانی فرۆشگا"), uiText(language, "اضغط على المنتج لعرض التفاصيل", "Tap a product to see details", "کرتە بکە لەسەر بەرهەم بۆ وردەکاری"))
             val products = storeProfile.optJSONArray("products") ?: JSONArray()
-            (0 until products.length()).forEach { idx ->
-                val product = products.optJSONObject(idx) ?: JSONObject()
+            if (products.length() > 3) {
+                OutlinedTextField(productQuery, { productQuery = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp), leadingIcon = { Icon(SouqIcons.Search, null) }, label = { Text(uiText(language, "ابحث داخل المتجر", "Search in this store", "لەناو فرۆشگا بگەڕێ")) })
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf("default" to uiText(language, "الافتراضي", "Default", "بنەڕەتی"), "low" to uiText(language, "الأرخص", "Lowest price", "هەرزانترین"), "high" to uiText(language, "الأغلى", "Highest price", "گرانترین"))) { (key, label) ->
+                        FilterChip(selected = productSort == key, onClick = { productSort = key }, label = { Text(label) })
+                    }
+                }
+            }
+            val shownProducts = (0 until products.length()).map { products.optJSONObject(it) ?: JSONObject() }
+                .filter { productQuery.isBlank() || it.optString("title").contains(productQuery, ignoreCase = true) }
+                .let { list -> when (productSort) { "low" -> list.sortedBy { it.optLong("price_minor") }; "high" -> list.sortedByDescending { it.optLong("price_minor") }; else -> list } }
+            if (shownProducts.isEmpty() && products.length() > 0) Text(uiText(language, "لا نتائج مطابقة لبحثك", "No matching products", "هیچ ئەنجامێک نییە"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            shownProducts.forEachIndexed { idx, product ->
                 Card(Modifier.fillMaxWidth().clickable(enabled = !busy) {
                     val productId = product.optString("product_id").takeIf { it.isNotBlank() && it != "null" }
                     if (productId == null) status = "تعذر فتح المنتج: معرّف المنتج غير موجود."
@@ -2449,17 +4734,34 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
                         } catch (_: Exception) { status = "تعذر الاتصال بالخادم أثناء فتح المنتج." }
                         finally { busy = false }
                     }
-                }) { Column(Modifier.padding(10.dp)) { Text(product.optString("title"), fontWeight = FontWeight.SemiBold); Text("${product.optLong("price_minor")} ${product.optString("currency_code")} • المتوفر ${product.optLong("quantity_available")}", style = MaterialTheme.typography.bodySmall) } }
+                }, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text(product.optString("title"), fontWeight = FontWeight.SemiBold, maxLines = 2)
+                            Text("المتوفر ${product.optLong("quantity_available")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text("${formatMinor(product.optLong("price_minor"))} ${product.optString("currency_code")}", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
             }
             if (selectedProduct.length() > 0) {
                 HorizontalDivider()
                 Text(selectedProduct.optString("title"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(selectedProduct.optString("description"))
                 val media = selectedProduct.optJSONArray("media") ?: JSONArray()
-                (0 until media.length()).forEach { idx -> val m = media.optJSONObject(idx) ?: JSONObject(); val url = m.optString("url"); if (m.optString("media_type") == "image" && url.startsWith("https://")) AsyncImage(model = ApiClient.resolveReelMediaUrl(context, m.optString("thumbnail_url").takeIf { it.startsWith("https://") } ?: url), contentDescription = m.optString("alt_text"), modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp), contentScale = ContentScale.Fit) else if (url.startsWith("https://")) ProductVideoPreview(url) }
+                (0 until media.length()).forEach { idx -> val m = media.optJSONObject(idx) ?: JSONObject(); val url = m.optString("url"); if (m.optString("media_type") == "image" && url.startsWith("https://")) AsyncImage(model = ApiClient.resolveReelMediaUrl(context, m.optString("thumbnail_url").takeIf { it.startsWith("https://") } ?: url), contentDescription = m.optString("alt_text"), modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(20.dp)), contentScale = ContentScale.Fit) else if (url.startsWith("https://")) ProductVideoPreview(url) }
                 val price = selectedProduct.optJSONObject("price") ?: JSONObject()
-                Text("السعر: ${price.optLong("amount_minor")} ${price.optString("currency_code")}")
-                Button(enabled = !busy && price.optString("currency_code").length == 3, onClick = { scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.addToCart(context, selectedProduct.optString("product_id"), price.optString("currency_code"), 1) }; busy = false; if (r.ok) onNavigate(Screen.CART) else status = "تعذر إضافة المنتج للسلة: ${r.body}" } }, modifier = Modifier.fillMaxWidth()) { Text("أضف إلى السلة") }
+                Text("${formatMinor(price.optLong("amount_minor"))} ${price.optString("currency_code")}", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                val maxQty = selectedProduct.optLong("quantity_available", 10L).let { if (it <= 0L) 10L else minOf(it, 10L) }.toInt().coerceAtLeast(1)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(uiText(language, "الكمية", "Quantity", "ژمارە"), fontWeight = FontWeight.SemiBold)
+                    Row(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(enabled = productQty > 1, onClick = { productQty-- }) { Text("−", style = MaterialTheme.typography.titleLarge) }
+                        Text("$productQty", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                        IconButton(enabled = productQty < maxQty, onClick = { productQty++ }) { Text("+", style = MaterialTheme.typography.titleLarge) }
+                    }
+                }
+                Button(enabled = !busy && price.optString("currency_code").length == 3, onClick = { scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.addToCart(context, selectedProduct.optString("product_id"), price.optString("currency_code"), productQty) }; busy = false; if (r.ok) onNavigate(Screen.CART) else status = "تعذر إضافة المنتج للسلة: ${r.body}" } }, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(18.dp)) { Icon(SouqIcons.Bag, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); Text(uiText(language, "أضف إلى السلة", "Add to cart", "زیادکردن بۆ سەبەتە") + " • ${formatMinor(price.optLong("amount_minor") * productQty)} ${price.optString("currency_code")}", fontWeight = FontWeight.Bold) }
             }
         }
         if (storeReportOpen) AlertDialog(
@@ -2478,7 +4780,7 @@ private fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit)
 }
 
 @Composable
-private fun CartCheckoutScreen(language: String) {
+private fun CartCheckoutScreen(language: String, onNavigate: (Screen) -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var cart by remember { mutableStateOf(JSONObject()) }
@@ -2493,9 +4795,34 @@ private fun CartCheckoutScreen(language: String) {
     var status by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var countryExpanded by remember { mutableStateOf(false) }
+    val checkoutPrefs = remember { context.getSharedPreferences("gsq_checkout", android.content.Context.MODE_PRIVATE) }
     fun reloadCart() { scope.launch { val r = withContext(Dispatchers.IO) { ApiClient.cartView(context) }; if (r.ok) try { cart = JSONObject(r.body) } catch (_: Exception) { status = "بيانات السلة غير صالحة" } else status = "تعذر تحميل السلة: ${r.body}" } }
+    // The server only offers "add" and "clear", so editing a line = clear the cart and re-add the wanted lines.
+    fun rewriteCart(changedIndex: Int, newQuantity: Int) {
+        if (busy) return
+        scope.launch {
+            busy = true
+            val current = cart.optJSONArray("items") ?: JSONArray()
+            val cartCurrency = cart.optString("currency_code", "EUR")
+            val desired = (0 until current.length()).mapNotNull { k ->
+                val line = current.optJSONObject(k) ?: return@mapNotNull null
+                val qty = if (k == changedIndex) newQuantity else line.optInt("quantity")
+                if (qty <= 0) null else line.optString("product_id") to qty
+            }
+            var failed = false
+            withContext(Dispatchers.IO) {
+                if (!ApiClient.clearCart(context).ok) failed = true
+                else for ((productId, qty) in desired) { if (!ApiClient.addToCart(context, productId, cartCurrency, qty).ok) { failed = true; break } }
+                Unit
+            }
+            status = if (failed) uiText(language, "تعذر تعديل السلة؛ راجع محتوياتها.", "Could not update the cart; please review it.", "نەتوانرا سەبەتە نوێ بکرێتەوە؛ پێداچوونەوەی بکە.") else ""
+            busy = false
+            reloadCart()
+        }
+    }
     LaunchedEffect(Unit) {
         reloadCart()
+        addressLine = checkoutPrefs.getString("address", "").orEmpty()
         val p = withContext(Dispatchers.IO) { ApiClient.profile(context) }
         if (p.ok) try { val profile = JSONObject(p.body); recipient = profile.optString("display_name").takeIf { it.isNotBlank() && it != "null" } ?: profile.optString("username"); phone = profile.optString("phone_e164").takeIf { it != "null" } ?: ""; countryId = profile.optString("country_id").takeIf { it != "null" } ?: "" } catch (_: Exception) { }
         val c = withContext(Dispatchers.IO) { ApiClient.countries(context) }
@@ -2505,41 +4832,89 @@ private fun CartCheckoutScreen(language: String) {
     val currency = cart.optString("currency_code", "EUR")
     val subtotal = (0 until items.length()).sumOf { items.optJSONObject(it)?.optLong("line_total_minor") ?: 0L }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("سلة التسوق", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        if (items.length() == 0) Text("السلة فارغة. افتح المتاجر وأضف المنتجات التي تريدها.")
-        (0 until items.length()).forEach { idx -> val item = items.optJSONObject(idx) ?: JSONObject(); Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) { Text(item.optString("title"), fontWeight = FontWeight.SemiBold); Text("${item.optInt("quantity")} × ${item.optLong("price_minor")} ${item.optString("currency_code")}") } } }
+        if (items.length() == 0) {
+            SouqEmptyState(SouqIcons.Bag, uiText(language, "السلة فارغة", "Your cart is empty", "سەبەتەکەت بەتاڵە"), uiText(language, "افتح المتاجر وأضف المنتجات التي تريدها", "Browse stores and add what you like", "فرۆشگاکان بکەرەوە و بەرهەمی دڵخواز زیاد بکە"))
+            Button(onClick = { onNavigate(Screen.STORES) }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(uiText(language, "تصفّح المتاجر", "Browse stores", "گەڕان بە فرۆشگاکان")) }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SouqAvatarInitial(cart.optString("store_name"), 40.dp)
+                Column(Modifier.weight(1f)) {
+                    Text(cart.optString("store_name"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(uiText(language, "${items.length()} منتجات في السلة", "${items.length()} items in your cart", "${items.length()} بەرهەم لە سەبەتەکەت"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            (0 until items.length()).forEach { idx ->
+                val item = items.optJSONObject(idx) ?: JSONObject()
+                val lineQty = item.optInt("quantity")
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) {
+                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(item.optString("title"), fontWeight = FontWeight.SemiBold, maxLines = 2)
+                            Text("${formatMinor(item.optLong("price_minor"))} ${item.optString("currency_code")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primaryContainer).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { rewriteCart(idx, lineQty - 1) }, enabled = !busy && lineQty > 1, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Remove, uiText(language, "إنقاص", "Decrease", "کەمکردنەوە"), Modifier.size(18.dp)) }
+                                Text("$lineQty", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.widthIn(min = 24.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                IconButton(onClick = { rewriteCart(idx, minOf(lineQty + 1, 1000)) }, enabled = !busy && lineQty < 1000, modifier = Modifier.size(32.dp)) { Icon(Icons.Default.Add, uiText(language, "زيادة", "Increase", "زیادکردن"), Modifier.size(18.dp)) }
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("${formatMinor(item.optLong("line_total_minor"))} $currency", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                            IconButton(onClick = { rewriteCart(idx, 0) }, enabled = !busy, modifier = Modifier.size(34.dp)) { Icon(Icons.Default.DeleteOutline, uiText(language, "حذف المنتج", "Remove item", "سڕینەوەی بەرهەم"), tint = MaterialTheme.colorScheme.tertiary) }
+                        }
+                    }
+                }
+            }
+        }
         if (items.length() > 0) {
-            Text("المتجر: ${cart.optString("store_name")}", fontWeight = FontWeight.SemiBold)
-            Text("المجموع قبل الخصم: $subtotal $currency", fontWeight = FontWeight.Bold)
-            Text("السلة تقبل منتجات متجر واحد في كل طلب حالياً.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            TextButton(enabled = !busy, onClick = { scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.clearCart(context) }; busy = false; status = if (r.ok) "تم إفراغ السلة" else "تعذر إفراغ السلة"; if (r.ok) reloadCart() } }) { Text("إفراغ السلة") }
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text(uiText(language, "المجموع قبل الخصم", "Subtotal before discount", "کۆی پێش داشکاندن"))
+                        Text("${formatMinor(subtotal)} $currency", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Text(uiText(language, "السلة تقبل منتجات متجر واحد في كل طلب حالياً.", "One store per order for now.", "لە هەر داواکارییەکدا تەنها بەرهەمی یەک فرۆشگا."), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            TextButton(enabled = !busy, onClick = { scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.clearCart(context) }; busy = false; status = if (r.ok) "تم إفراغ السلة" else "تعذر إفراغ السلة"; if (r.ok) reloadCart() } }) { Text(uiText(language, "إفراغ السلة", "Clear cart", "بەتاڵکردنی سەبەتە")) }
             HorizontalDivider()
-            Text("بيانات التوصيل", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            OutlinedTextField(recipient, { recipient = it }, Modifier.fillMaxWidth(), label = { Text("اسم المستلم") })
-            OutlinedTextField(phone, { phone = it }, Modifier.fillMaxWidth(), label = { Text("رقم الهاتف الدولي +34...") })
+            SouqSectionHeader(uiText(language, "بيانات التوصيل", "Delivery details", "زانیاری گەیاندن"), uiText(language, "أين نرسل طلبك؟", "Where should we send your order?", "بۆ کوێ داواکارییەکەت بنێرین؟"))
+            OutlinedTextField(recipient, { recipient = it }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "اسم المستلم", "Recipient name", "ناوی وەرگر")) }, leadingIcon = { Icon(SouqIcons.Profile, null) }, singleLine = true, shape = RoundedCornerShape(16.dp))
+            OutlinedTextField(phone, { phone = it }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "رقم الهاتف الدولي +34...", "International phone +34...", "ژمارەی نێودەوڵەتی +34...")) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+                isError = phone.isNotBlank() && !phone.matches(Regex("^\\+[1-9][0-9]{6,14}$")),
+                supportingText = if (phone.isNotBlank() && !phone.matches(Regex("^\\+[1-9][0-9]{6,14}$"))) ({ Text(uiText(language, "الصيغة الصحيحة: +34600000000", "Correct format: +34600000000", "شێوازی دروست: +34600000000")) }) else null)
             Box {
-                OutlinedButton(onClick = { countryExpanded = true }, modifier = Modifier.fillMaxWidth()) { Text(countryName) }
+                OutlinedButton(onClick = { countryExpanded = true }, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(16.dp)) { Text(countryName) }
                 DropdownMenu(countryExpanded, onDismissRequest = { countryExpanded = false }) {
                     (0 until countries.length()).forEach { idx -> val country = countries.optJSONObject(idx) ?: JSONObject(); val names = country.optJSONObject("names") ?: JSONObject(); val label = names.optString(language).takeIf { it.isNotBlank() } ?: names.optString("en"); DropdownMenuItem(text = { Text(label) }, onClick = { countryId = country.optString("id"); countryName = label; countryExpanded = false }) }
                 }
             }
-            OutlinedTextField(addressLine, { addressLine = it }, Modifier.fillMaxWidth(), label = { Text("العنوان بالتفصيل") }, minLines = 2)
-            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text("ملاحظة للمتجر (اختياري)") })
-            Text("كوبون الخصم", fontWeight = FontWeight.Bold)
-            OutlinedTextField(couponCode, { couponCode = it.uppercase().filter { c -> c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-' }.take(40) }, Modifier.fillMaxWidth(), label = { Text("أدخل رمز الكوبون") })
-            Text("الشحن غير مفعّل حالياً؛ الطلب سيُنشأ بانتظار تهيئة مزود الدفع والشحن.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedTextField(addressLine, { addressLine = it }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "العنوان بالتفصيل", "Full address", "ناونیشانی تەواو")) }, minLines = 2, shape = RoundedCornerShape(16.dp))
+            OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "ملاحظة للمتجر (اختياري)", "Note to the store (optional)", "تێبینی بۆ فرۆشگا (ئارەزوومەندانە)")) }, shape = RoundedCornerShape(16.dp))
+            SouqSectionHeader(uiText(language, "كوبون الخصم", "Discount coupon", "کوپۆنی داشکاندن"), uiText(language, "يُطبّق عند تأكيد الطلب", "Applied when you confirm the order", "کاتی دووپاتکردنەوەی داواکاری جێبەجێ دەکرێت"))
+            OutlinedTextField(couponCode, { couponCode = it.uppercase().filter { c -> c in 'A'..'Z' || c in '0'..'9' || c == '_' || c == '-' }.take(40) }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "أدخل رمز الكوبون", "Enter coupon code", "کۆدی کوپۆن بنووسە")) }, singleLine = true, shape = RoundedCornerShape(16.dp))
+            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.secondaryContainer).padding(12.dp)) { Text(uiText(language, "الشحن غير مفعّل حالياً؛ الطلب سيُنشأ بانتظار تهيئة مزود الدفع والشحن.", "Shipping is not active yet; the order will be created and wait for payment and shipping setup.", "گەیاندن هێشتا چالاک نییە؛ داواکاری دروست دەکرێت و چاوەڕێی ڕێکخستنی پارەدان و گەیاندن دەکات."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer) }
+            val missingFields = buildList {
+                if (recipient.isBlank()) add(uiText(language, "اسم المستلم", "recipient", "ناوی وەرگر"))
+                if (!phone.matches(Regex("^\\+[1-9][0-9]{6,14}$"))) add(uiText(language, "رقم الهاتف", "phone", "ژمارەی تەلەفۆن"))
+                if (countryId.isBlank()) add(uiText(language, "الدولة", "country", "وڵات"))
+                if (addressLine.isBlank()) add(uiText(language, "العنوان", "address", "ناونیشان"))
+            }
+            if (missingFields.isNotEmpty()) Text(uiText(language, "أكمل: ", "Complete: ", "تەواوی بکە: ") + missingFields.joinToString("، "), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.tertiary)
             Button(enabled = !busy && recipient.isNotBlank() && phone.matches(Regex("^\\+[1-9][0-9]{6,14}$")) && countryId.isNotBlank() && addressLine.isNotBlank(), onClick = {
                 scope.launch {
                     busy = true
                     val address = JSONObject().put("recipient_name", recipient.trim()).put("phone_e164", phone.trim()).put("country_id", countryId).put("address_line1", addressLine.trim())
                     val result = withContext(Dispatchers.IO) { ApiClient.checkout(context, address, note, couponCode) }
                     busy = false
-                    if (result.ok) { val orderId = try { JSONObject(result.body).optString("id") } catch (_: Exception) { "" }; status = "تم إنشاء الطلب $orderId. حالته بانتظار الدفع، والدفع الإلكتروني لم يُفعّل بعد."; couponCode = ""; reloadCart() }
+                    if (result.ok) { val orderId = try { JSONObject(result.body).optString("id") } catch (_: Exception) { "" }; checkoutPrefs.edit().putString("address", addressLine.trim()).apply(); status = "تم إنشاء الطلب $orderId. حالته بانتظار الدفع، والدفع الإلكتروني لم يُفعّل بعد."; couponCode = ""; reloadCart() }
                     else status = "لم يكتمل الطلب: ${result.body}"
                 }
-            }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "جارٍ إنشاء الطلب..." else "تأكيد الطلب وتطبيق الكوبون") }
+            }, modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(18.dp)) { if (busy) { CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary); Spacer(Modifier.width(10.dp)) }; Text(if (busy) "…" else uiText(language, "تأكيد الطلب", "Confirm order", "دووپاتکردنەوەی داواکاری") + " • ${formatMinor(subtotal)} $currency", fontWeight = FontWeight.Bold) }
         }
-        if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.primary)
+        if (status.isNotBlank()) Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (status.startsWith("تم")) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.tertiaryContainer).padding(12.dp)) {
+            Text(status, style = MaterialTheme.typography.bodySmall, color = if (status.startsWith("تم")) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onTertiaryContainer)
+        }
+        if (status.startsWith("تم إنشاء الطلب")) Button(onClick = { onNavigate(Screen.ORDERS) }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)) { Text(uiText(language, "عرض طلباتي", "View my orders", "بینینی داواکارییەکانم"), fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -2564,6 +4939,7 @@ private suspend fun runMerchantRequest(block: () -> ApiClient.ApiResult): ApiCli
 
 private enum class MerchantStudioSection(val title: String) { OVERVIEW("نظرة عامة"), PROFILE("الملف التجاري"), CATALOG("المنتجات والمخزون"), MARKETING("التسويق والعملاء"), OPERATIONS("العمليات") }
 
+@Composable
 private fun MerchantStudioScreen(language: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -3215,8 +5591,8 @@ private fun MerchantStudioScreen(language: String) {
         OutlinedTextField(couponValue, { couponValue = it.filter(Char::isDigit).take(9) }, Modifier.fillMaxWidth(), label = { Text(if (couponType == "percent") "نسبة الخصم (1–90%)" else "قيمة الخصم بأصغر وحدة للعملة (EUR: 500 = €5.00)") })
         if (couponType == "fixed") Text("عملة المتجر: $currency", style = MaterialTheme.typography.bodySmall)
         OutlinedTextField(couponUsageLimit, { couponUsageLimit = it.filter(Char::isDigit).take(9) }, Modifier.fillMaxWidth(), label = { Text("حد الاستخدام الكلي (فارغ = بلا حد)") })
-        OutlinedTextField(couponStartDate, { couponStartDate = it }, Modifier.fillMaxWidth(), label = { Text("بداية الصلاحية (YYYY-MM-DD)") })
-        OutlinedTextField(couponEndDate, { couponEndDate = it }, Modifier.fillMaxWidth(), label = { Text("نهاية الصلاحية (YYYY-MM-DD)") })
+        SouqDateField(couponStartDate, { couponStartDate = it }, "بداية الصلاحية", Modifier.fillMaxWidth(), yearRange = java.time.Year.now().value..(java.time.Year.now().value + 10))
+        SouqDateField(couponEndDate, { couponEndDate = it }, "نهاية الصلاحية", Modifier.fillMaxWidth(), yearRange = java.time.Year.now().value..(java.time.Year.now().value + 10))
         val couponDatesValid = runCatching { java.time.LocalDate.parse(couponStartDate).isBefore(java.time.LocalDate.parse(couponEndDate)) }.getOrDefault(false)
         Button(enabled = !busy && couponCode.length >= 3 && couponTitle.trim().length >= 2 && (couponType != "fixed" || currency.matches(Regex("[A-Z]{3}"))) && (couponValue.toLongOrNull() ?: 0L) > 0 && (couponType != "percent" || (couponValue.toLongOrNull() ?: 0L) <= 90L) && (couponUsageLimit.isBlank() || (couponUsageLimit.toLongOrNull() ?: 0L) > 0) && couponDatesValid, onClick = {
             scope.launch {
@@ -3247,8 +5623,8 @@ private fun MerchantStudioScreen(language: String) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("store_opening" to "افتتاح متجر", "stock_update" to "تحديث المخزون", "announcement" to "إعلان").forEach { (value, label) -> FilterChip(selected = promotionType == value, onClick = { promotionType = value }, label = { Text(label) }) }
         }
-        OutlinedTextField(promotionStartDate, { promotionStartDate = it }, Modifier.fillMaxWidth(), label = { Text("بداية العرض (YYYY-MM-DD)") })
-        OutlinedTextField(promotionEndDate, { promotionEndDate = it }, Modifier.fillMaxWidth(), label = { Text("نهاية العرض (YYYY-MM-DD)") })
+        SouqDateField(promotionStartDate, { promotionStartDate = it }, "بداية العرض", Modifier.fillMaxWidth(), yearRange = java.time.Year.now().value..(java.time.Year.now().value + 10))
+        SouqDateField(promotionEndDate, { promotionEndDate = it }, "نهاية العرض", Modifier.fillMaxWidth(), yearRange = java.time.Year.now().value..(java.time.Year.now().value + 10))
         val promotionDatesValid = runCatching { java.time.LocalDate.parse(promotionStartDate).isBefore(java.time.LocalDate.parse(promotionEndDate)) }.getOrDefault(false)
         Button(enabled = !busy && promotionTitle.trim().length >= 2 && promotionDescription.length <= 1000 && promotionDatesValid, onClick = {
             scope.launch {
@@ -3290,13 +5666,13 @@ private fun MerchantStudioScreen(language: String) {
 
 @Composable
 private fun MerchantMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+    Card(modifier, shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
         Column(
-            Modifier.fillMaxWidth().defaultMinSize(minHeight = 82.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().defaultMinSize(minHeight = 88.dp).padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.Center
         ) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
-            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f))
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSecondaryContainer)
         }
     }
 }
@@ -3325,13 +5701,22 @@ private fun FollowingFeedScreen(language: String) {
             }
             IconButton(enabled=!loading,onClick={refresh()}) { if(loading) CircularProgressIndicator(Modifier.size(20.dp),strokeWidth=2.dp) else Icon(Icons.Default.Refresh,contentDescription=uiText(language,"تحديث الخلاصة","Refresh feed","نوێکردنەوەی خۆراک")) }
         }
-        Text(status,style=MaterialTheme.typography.bodySmall)
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (feedItems.length() == 0 && !loading) SouqEmptyState(Icons.Default.People, uiText(language,"لا توجد منشورات بعد","No posts yet","هێشتا بابەت نییە"), status) else Text(status,style=MaterialTheme.typography.bodySmall)
         LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             items(feedItems.length()) { index ->
                 val entry=feedItems.optJSONObject(index) ?: JSONObject()
-                Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) {
-                    Text(entry.optString("display_name").ifBlank { entry.optString("username") }.ifBlank { "حساب" },fontWeight=FontWeight.Bold)
-                    Text("@${entry.optString("username")} · ${if(entry.optString("content_type")=="reel") "Reel" else "منشور"}",style=MaterialTheme.typography.labelSmall)
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val authorName = entry.optString("display_name").ifBlank { entry.optString("username") }.ifBlank { "حساب" }
+                        val isReelEntry = entry.optString("content_type") == "reel"
+                        SouqAvatarInitial(authorName, 40.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(authorName, fontWeight = FontWeight.Bold, maxLines = 1)
+                            Text("@${entry.optString("username")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Box(Modifier.clip(RoundedCornerShape(50)).background(if (isReelEntry) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 10.dp, vertical = 4.dp)) { Text(if (isReelEntry) "Reel" else "منشور", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold) }
+                    }
                     if(entry.optString("content_type")=="reel") {
                         val videoUrl=ApiClient.resolveReelMediaUrl(context,entry.optString("video_url"))
                         if (videoUrl.startsWith("https://")) {
@@ -3348,8 +5733,11 @@ private fun FollowingFeedScreen(language: String) {
                             if(mediaId.isNotBlank()) SocialMediaImage(mediaId)
                         }
                     }
-                    if(entry.optString("store_id").isNotBlank() && entry.optString("store_id")!="null") Text("محتوى مرتبط بمتجر تاجر",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.primary)
-                    Text("${entry.optInt("like_count")} إعجاب · ${entry.optInt("comment_count")} تعليق",style=MaterialTheme.typography.labelSmall)
+                    if(entry.optString("store_id").isNotBlank() && entry.optString("store_id")!="null") Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) { Icon(SouqIcons.Store, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary); Text("محتوى مرتبط بمتجر تاجر", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { Icon(SouqIcons.Heart, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Text("${entry.optInt("like_count")}", style = MaterialTheme.typography.labelMedium) }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) { Icon(SouqIcons.Chat, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant); Text("${entry.optInt("comment_count")}", style = MaterialTheme.typography.labelMedium) }
+                    }
                 } }
             }
         }
@@ -3362,9 +5750,93 @@ private fun SocialMediaImage(mediaId: String) {
     var imageUrl by remember(mediaId) { mutableStateOf("") }
     LaunchedEffect(mediaId) {
         val result = withContext(Dispatchers.IO) { ApiClient.signMedia(context, mediaId, false) }
-        if (result.ok) try { imageUrl = ApiClient.baseUrl(context) + JSONObject(result.body).optString("download_url") } catch (_: Exception) { imageUrl = "" }
+        if (result.ok) try { imageUrl = ApiClient.mediaDownloadUrl(context, JSONObject(result.body).optString("download_url")) } catch (_: Exception) { imageUrl = "" }
     }
     if (imageUrl.startsWith("http")) AsyncImage(model=imageUrl,contentDescription="وسائط اجتماعية",modifier=Modifier.fillMaxWidth().heightIn(max=320.dp),contentScale=ContentScale.Crop)
+}
+
+@Composable
+private fun ProfileGridEmpty(title: String, subtitle: String, actionLabel: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onAction: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 30.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(64.dp).background(SouqPalette.Copper.copy(alpha = 0.14f), RoundedCornerShape(32.dp)).border(1.dp, SouqPalette.Copper.copy(alpha = 0.35f), RoundedCornerShape(32.dp)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = SouqPalette.Copper, modifier = Modifier.size(30.dp))
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+            Button(onClick = onAction, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = SouqPalette.Copper, contentColor = Color(0xFF071D18))) {
+                Text(actionLabel, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+/** Instagram-style tappable header stat (posts / followers / following). */
+@Composable
+private fun ProfileHeaderStat(count: String, label: String, enabled: Boolean = true, onClick: (() -> Unit)? = null) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clickable(enabled = enabled && onClick != null) { onClick?.invoke() }.padding(horizontal = 6.dp, vertical = 4.dp)) {
+        Text(count, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = SouqPalette.Muted)
+    }
+}
+
+private fun ProfilePostCell(post: JSONObject, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
+    val context = LocalContext.current
+    val media = post.optJSONArray("media") ?: JSONArray()
+    val firstMedia = if (media.length() > 0) media.optString(0) else ""
+    var imageUrl by remember(firstMedia) { mutableStateOf("") }
+    LaunchedEffect(firstMedia) {
+        if (firstMedia.isBlank() || firstMedia == "null") return@LaunchedEffect
+        val result = withContext(Dispatchers.IO) { ApiClient.signMedia(context, firstMedia, false) }
+        if (result.ok) try { imageUrl = ApiClient.mediaDownloadUrl(context, JSONObject(result.body).optString("download_url")) } catch (_: Exception) { }
+    }
+    val body = souqCleanText(post.optString("body"))
+    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { onClick() }) {
+        Box(Modifier.fillMaxSize().background(SouqPalette.PetrolDeep))
+        if (imageUrl.startsWith("http")) AsyncImage(model = imageUrl, contentDescription = "منشور", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(SouqPalette.Petrol, SouqPalette.PetrolSoft))), contentAlignment = Alignment.Center) {
+            Text(body.ifBlank { "…" }, color = SouqPalette.Ivory, style = MaterialTheme.typography.bodySmall, maxLines = 4, textAlign = TextAlign.Center, modifier = Modifier.padding(8.dp))
+        }
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC071D18)))).padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(SouqIcons.Heart, null, Modifier.size(13.dp), tint = Color.White)
+                    Text("${post.optInt("like_count")}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Icon(SouqIcons.Chat, null, Modifier.size(13.dp), tint = Color.White)
+                    Text("${post.optInt("comment_count")}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProfileReelCell(reel: JSONObject, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
+    val thumbnail = reel.optString("thumbnail_url")
+    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { onClick() }) {
+        Box(Modifier.fillMaxSize().background(SouqPalette.PetrolDeep))
+        if (thumbnail.startsWith("https://")) AsyncImage(model = thumbnail, contentDescription = "Reel", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(SouqPalette.Petrol, SouqPalette.PetrolSoft))), contentAlignment = Alignment.Center) {
+            Icon(SouqIcons.Reels, null, tint = SouqPalette.Copper, modifier = Modifier.size(28.dp))
+        }
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.PlayArrow, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(30.dp))
+        }
+        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC071D18)))).padding(horizontal = 8.dp, vertical = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                Icon(Icons.Default.Visibility, null, Modifier.size(13.dp), tint = Color.White)
+                Text("${reel.optInt("view_count")}", color = Color.White, style = MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
 }
 
 @Composable
@@ -3557,6 +6029,7 @@ private fun SocialHubScreen(language: String) {
     var latitudeText by remember { mutableStateOf("") }
     var longitudeText by remember { mutableStateOf("") }
     var privatePost by remember { mutableStateOf(false) }
+    var showCoords by remember { mutableStateOf(false) }
     var searchText by remember { mutableStateOf("") }
     var searchResults by remember { mutableStateOf(JSONArray()) }
     var hashtagFeed by remember { mutableStateOf(JSONArray()) }
@@ -3611,23 +6084,27 @@ private fun SocialHubScreen(language: String) {
     fun refreshMutes() { scope.launch { val r=withContext(Dispatchers.IO){ApiClient.socialMutes(context)}; if(r.ok) try { mutedUsers=JSONArray(r.body) } catch (_:Exception) { } } }
     LaunchedEffect(Unit) { refreshFeed(); refreshStories(); refreshGroups(); refreshMutes(); refreshDirectChats() }
     LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
-        item { Text("المجتمع والتواصل",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold); Text("منشورات، قصص، مجموعات، بحث ونشاط اجتماعي، مع الوسوم والإشارات.",style=MaterialTheme.typography.bodySmall) }
-        item { OutlinedTextField(postBody,{postBody=it},label={Text("ماذا تريد أن تنشر؟ استخدم #وسم و@اسم مستخدم")},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=6) }
-        item { OutlinedTextField(locationName,{locationName=it.take(120)},label={Text("الموقع (اختياري)")},modifier=Modifier.fillMaxWidth()) }
-        item { Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { OutlinedTextField(latitudeText,{latitudeText=it},label={Text("خط العرض (اختياري)")},modifier=Modifier.weight(1f)); OutlinedTextField(longitudeText,{longitudeText=it},label={Text("خط الطول (اختياري)")},modifier=Modifier.weight(1f)) } }
-        item { Row(verticalAlignment=Alignment.CenterVertically) { Checkbox(checked=privatePost,onCheckedChange={privatePost=it}); Text("للمتابعين فقط") } }
+        item { SouqSectionHeader("المجتمع والتواصل", "منشورات، قصص، مجموعات، بحث ونشاط اجتماعي، مع الوسوم والإشارات.") }
+        item { OutlinedTextField(postBody,{postBody=it},label={Text("ماذا تريد أن تنشر؟ استخدم #وسم و@اسم مستخدم")},modifier=Modifier.fillMaxWidth(),minLines=3,maxLines=6,shape=RoundedCornerShape(20.dp)) }
+        item { OutlinedTextField(locationName,{locationName=it.take(120)},label={Text("الموقع (اختياري)")},modifier=Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(16.dp)) }
+        item { TextButton(onClick={showCoords=!showCoords}) { Text(if (showCoords) "إخفاء الإحداثيات" else "إضافة إحداثيات الموقع (اختياري)") } }
+        if (showCoords) item { Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) { OutlinedTextField(latitudeText,{latitudeText=it},label={Text("خط العرض (اختياري)")},modifier=Modifier.weight(1f)); OutlinedTextField(longitudeText,{longitudeText=it},label={Text("خط الطول (اختياري)")},modifier=Modifier.weight(1f)) } }
+        item { Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha=0.5f)).padding(horizontal=14.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Text("للمتابعين فقط",fontWeight=FontWeight.SemiBold); Text("لن يرى المنشور إلا من يتابعك",style=MaterialTheme.typography.labelSmall,color=MaterialTheme.colorScheme.onSurfaceVariant) }
+            Switch(checked=privatePost,onCheckedChange={privatePost=it})
+        } }
         item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             Button(enabled=!busy && postBody.isNotBlank(),modifier=Modifier.weight(1f),onClick={scope.launch { busy=true; val r=withContext(Dispatchers.IO){ApiClient.createSocialPost(context,postBody,visibility=if(privatePost) "followers" else "public",locationName=locationName)}; busy=false; status=if(r.ok) "تم نشر المنشور." else "تعذر النشر: ${r.body}"; if(r.ok){postBody="";locationName="";refreshFeed()} }}) { Text("نشر") }
-            OutlinedButton(enabled=!busy,onClick={postMediaPicker.launch("image/*")},modifier=Modifier.weight(1f)) { Text("صور") }
-            OutlinedButton(enabled=!busy,onClick={storyPicker.launch("image/*")},modifier=Modifier.weight(1f)) { Text("Story صورة") }
-            OutlinedButton(enabled=!busy,onClick={videoStoryPicker.launch("video/*")},modifier=Modifier.weight(1f)) { Text("Story فيديو") }
+            OutlinedButton(enabled=!busy,onClick={postMediaPicker.launch("image/*")},modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp)) { Text(uiText(language,"صور","Photos","وێنە")) }
+            OutlinedButton(enabled=!busy,onClick={storyPicker.launch("image/*")},modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp)) { Text(uiText(language,"قصة صورة","Photo story","ستۆری وێنە")) }
+            OutlinedButton(enabled=!busy,onClick={videoStoryPicker.launch("video/*")},modifier=Modifier.weight(1f),shape=RoundedCornerShape(14.dp)) { Text(uiText(language,"قصة فيديو","Video story","ستۆری ڤیدیۆ")) }
         } }
-        item { Text(status,style=MaterialTheme.typography.bodySmall) }
-        item { Text("اكتشاف الأشخاص والمنشورات والوسوم",fontWeight=FontWeight.Bold) }
+        item { Text(status,style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.primary) }
+        item { SouqSectionHeader("اكتشاف الأشخاص والمنشورات والوسوم", "ابحث عن حسابات ومنشورات ووسوم") }
         item { Row(verticalAlignment=Alignment.CenterVertically) { OutlinedTextField(searchText,{searchText=it},label={Text("ابحث عن شخص أو منشور أو #وسم")},modifier=Modifier.weight(1f)); TextButton(enabled=searchText.trim().length>=2,onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.socialSearch(context,searchText.trim())}; if(r.ok){searchResults=JSONArray(r.body);withContext(Dispatchers.IO){ApiClient.saveSearch(context,searchText.trim(),if(language in listOf("ar","en","ku","ku-Latn"))language else "ar")}} else status="فشل البحث." }}) { Text("بحث") } } }
         items(searchResults.length()) { index ->
             val result=searchResults.optJSONObject(index) ?: JSONObject()
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when(result.optString("type")) {
                     "user" -> { Text(result.optString("display_name").ifBlank { result.optString("username") },fontWeight=FontWeight.Bold); Text("@${result.optString("username")} · ${result.optString("account_type")}"); Row { TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.followUser(context,result.optString("user_id"),true)}; status=if(r.ok){val state=JSONObject(r.body);if(state.optString("status")=="requested")"تم إرسال طلب المتابعة." else "تمت المتابعة."}else "تعذرت المتابعة: ${r.body}" }}) { Text("متابعة") }; TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.startSocialDirectChat(context,result.optString("user_id"))}; if(r.ok){selectedDirectChatId=JSONObject(r.body).optString("id");val m=withContext(Dispatchers.IO){ApiClient.socialDirectMessages(context,selectedDirectChatId)};if(m.ok)directMessages=JSONArray(m.body);refreshDirectChats()}else status="تعذر بدء المحادثة: ${r.body}" }}) { Text("مراسلة") }; TextButton(onClick={memberIds=if(memberIds.isBlank()) result.optString("user_id") else "$memberIds,${result.optString("user_id")}"}) { Text("إضافة للمجموعة") }; TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.socialMute(context,result.optString("user_id"),true)}; status=if(r.ok) "تم كتم الحساب." else "تعذر الكتم." }}) { Text("كتم") }; TextButton(onClick={scope.launch { val r=withContext(Dispatchers.IO){ApiClient.blockAccount(context,result.optString("user_id"))}; status=if(r.ok) "تم الحظر." else "تعذر الحظر." }}) { Text("حظر") } } }
                     "post" -> { Text("@${result.optString("username")}",fontWeight=FontWeight.Bold); Text(result.optString("body")); Text(result.optString("location_name")) }
@@ -3638,7 +6115,7 @@ private fun SocialHubScreen(language: String) {
         }
         if(selectedHashtag.isNotBlank()) {
             item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) { Text("منشورات #$selectedHashtag",fontWeight=FontWeight.Bold); TextButton(onClick={selectedHashtag="";hashtagFeed=JSONArray()}) { Text("إغلاق") } } }
-            items(hashtagFeed.length()) { i -> val p=hashtagFeed.optJSONObject(i) ?: JSONObject(); Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) { Text("@${p.optString("username")}",fontWeight=FontWeight.Bold); Text(p.optString("body")); val media=p.optJSONArray("media") ?: JSONArray(); (0 until media.length()).forEach { idx -> SocialMediaImage(media.optString(idx)) } } } }
+            items(hashtagFeed.length()) { i -> val p=hashtagFeed.optJSONObject(i) ?: JSONObject(); Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { Text("@${p.optString("username")}",fontWeight=FontWeight.Bold); Text(p.optString("body")); val media=p.optJSONArray("media") ?: JSONArray(); (0 until media.length()).forEach { idx -> SocialMediaImage(media.optString(idx)) } } } }
         }
         item { Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick={refreshStories()},modifier=Modifier.weight(1f)) { Text("عرض Stories") }
@@ -3646,7 +6123,7 @@ private fun SocialHubScreen(language: String) {
         } }
         items(stories.length()) { i ->
             val story=stories.optJSONObject(i) ?: JSONObject()
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("قصة · ${story.optString("caption")}",fontWeight=FontWeight.Bold)
                 val storyMediaId=story.optString("media_id")
                 if(storyMediaId.isNotBlank() && storyMediaId!="null" && story.optString("media_kind")!="video") SocialMediaImage(storyMediaId)
@@ -3730,7 +6207,7 @@ private fun SocialHubScreen(language: String) {
         item { Text("خلاصة المتابَعين",fontWeight=FontWeight.Bold) }
         items(feed.length()) { i ->
             val item=feed.optJSONObject(i) ?: JSONObject()
-            Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(item.optString("display_name").ifBlank { item.optString("username") }.ifBlank { "حساب" },fontWeight=FontWeight.Bold)
                 Text("@${item.optString("username")} · ${if(item.optString("content_type")=="reel") "Reel" else "منشور"}",style=MaterialTheme.typography.labelSmall)
                 Text(item.optString("body",item.optString("caption")))
@@ -3752,7 +6229,7 @@ private fun SocialHubScreen(language: String) {
             } }
         }
     }
-    if(commentPostId.isNotBlank()) AlertDialog(onDismissRequest={commentPostId="";replyToCommentId=""},title={Text("التعليقات والردود")},text={Column(Modifier.heightIn(max=360.dp)) {
+    if(commentPostId.isNotBlank()) AlertDialog(onDismissRequest={commentPostId="";replyToCommentId=""},title={Text(uiText(language, "التعليقات والردود", "Comments and replies", "لێدوان و وەڵامەکان"))},text={Column(Modifier.heightIn(max=360.dp)) {
         LazyColumn(Modifier.weight(1f,false)) { items(comments.length()) { i -> val c=comments.optJSONObject(i) ?: JSONObject(); Column(Modifier.padding(vertical=4.dp)) { Text(c.optString("body")); TextButton(onClick={replyToCommentId=c.optString("id")}) { Text("رد على هذا التعليق") } } } }
         if(replyToCommentId.isNotBlank()) Text("الرد على تعليق محدد")
         OutlinedTextField(commentDraft,{commentDraft=it},label={Text("اكتب تعليقاً أو رداً")})
@@ -3778,6 +6255,17 @@ private fun FeatureList(language: String, features: List<String>) {
 }
 
 @Composable
+private fun souqIconFor(screen: Screen): androidx.compose.ui.graphics.vector.ImageVector = when (screen) {
+    Screen.HOME -> SouqIcons.Home
+    Screen.STORES -> SouqIcons.Store
+    Screen.REELS -> SouqIcons.Reels
+    Screen.CHATS -> SouqIcons.Chat
+    Screen.PROFILE -> SouqIcons.Profile
+    Screen.SEARCH -> SouqIcons.Search
+    Screen.CART -> SouqIcons.Bag
+    else -> iconFor(screen)
+}
+
 private fun iconFor(screen: Screen) = when (screen) {
     Screen.HOME -> Icons.Default.Home
     Screen.FOLLOWING -> Icons.Default.People
@@ -3790,4 +6278,12 @@ private fun iconFor(screen: Screen) = when (screen) {
     Screen.ADVANCED_SERVICES -> Icons.Default.Build
     Screen.CHATS -> Icons.Default.Chat
     else -> Icons.Default.Menu
+}
+
+/** Observable "set" of ids (Compose has no mutableStateSetOf). */
+private class StateStringSet {
+    private val map = mutableStateMapOf<String, Boolean>()
+    fun add(id: String): Boolean { if (map.containsKey(id)) return false; map[id] = true; return true }
+    fun remove(id: String) { map.remove(id) }
+    operator fun contains(id: String): Boolean = map.containsKey(id)
 }
