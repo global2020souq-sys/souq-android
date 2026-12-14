@@ -1,6 +1,9 @@
 package com.globalsouq.app
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import org.json.JSONObject
 import org.json.JSONArray
 import java.net.HttpURLConnection
@@ -23,7 +26,7 @@ import okhttp3.WebSocketListener
 
 /** Minimal same-origin API client. Session cookie is process-memory only in this foundation. */
 object ApiClient {
-    data class ApiResult(val ok: Boolean, val status: Int, val body: String)
+    data class ApiResult(val ok: Boolean, val status: Int, val body: String) { val code: Int get() = status }
 
     /** HTTP 2xx is not enough for BoolResponse endpoints: the database may return success=false. */
     private fun requireBooleanSuccess(result: ApiResult): ApiResult {
@@ -62,6 +65,64 @@ object ApiClient {
     @Volatile private var sessionCookie: String? = null
     @Volatile private var currentUserIdValue: String? = null
     fun currentUserId(): String? = currentUserIdValue
+
+    // Encrypted on-disk session: the cookie survives process death so the person
+    // does not have to sign in again on every app start. Nothing is stored in
+    // plain text; a failure to open the encrypted store falls back to memory only.
+    private const val SESSION_PREFS = "gsq_session"
+    private val sessionRestoreLock = Any()
+    @Volatile private var sessionRestored = false
+
+    private fun sessionPrefs(context: Context): SharedPreferences? = try {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            SESSION_PREFS,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    } catch (_: Exception) { null }
+
+    private fun restoreSession(context: Context) {
+        if (sessionRestored) return
+        synchronized(sessionRestoreLock) {
+            if (sessionRestored) return
+            try {
+                val prefs = context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                val savedCookie = prefs.getString("session_cookie", null)
+                val savedUser = prefs.getString("current_user_id", null)
+                if (sessionCookie.isNullOrBlank() && !savedCookie.isNullOrBlank()) sessionCookie = savedCookie
+                if (currentUserIdValue.isNullOrBlank() && !savedUser.isNullOrBlank()) currentUserIdValue = savedUser
+            } catch (_: Exception) { }
+            sessionRestored = true
+        }
+    }
+
+    private fun persistSession(context: Context) {
+        try {
+            sessionPrefs(context)?.edit()
+                ?.putString("session_cookie", sessionCookie)
+                ?.putString("current_user_id", currentUserIdValue)
+                ?.apply()
+        } catch (_: Exception) { }
+    }
+
+    private fun wipePersistedSession(context: Context) {
+        try { context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE).edit().clear().apply() } catch (_: Exception) { }
+    }
+
+    /** True when a saved session can be restored without asking the user to sign in again. */
+    fun hasSession(context: Context): Boolean {
+        restoreSession(context)
+        return !sessionCookie.isNullOrBlank()
+    }
+
+    /** Turns a media download path into a full URL the image loader can use. */
+    fun mediaDownloadUrl(context: Context, path: String): String =
+        if (path.startsWith("https://") || path.startsWith("http://")) path else baseUrl(context) + path
     private val realtimeClient = OkHttpClient.Builder().retryOnConnectionFailure(true).build()
 
     fun baseUrl(context: Context): String {
@@ -84,7 +145,7 @@ object ApiClient {
             parsed.userInfo == null && parsed.query == null && parsed.fragment == null &&
             candidate.none { it.isWhitespace() || it.isISOControl() }
         if (!valid || candidate.contains("@")) return false
-        if (baseUrl(context) != candidate) { sessionCookie = null; currentUserIdValue = null }
+        if (baseUrl(context) != candidate) { sessionCookie = null; currentUserIdValue = null; wipePersistedSession(context) }
         context.getSharedPreferences("gsq_settings", Context.MODE_PRIVATE).edit().putString("api_base_url", candidate).apply()
         return true
     }
@@ -131,7 +192,7 @@ object ApiClient {
         val mime = context.contentResolver.getType(uri) ?: return ApiResult(false, 415, "Unknown image type")
         if (mime !in setOf("image/jpeg", "image/png", "image/webp")) return ApiResult(false, 415, "Appeal evidence must be JPEG, PNG or WebP")
         val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-        if (size <= 0L || size > 10L * 1024 * 1024) return ApiResult(false, 413, "Each appeal image must be 10 MiB or smaller")
+        if (size == 0L || size > 10L * 1024 * 1024) return ApiResult(false, 413, "Each appeal image must be 10 MiB or smaller")
         return uploadMediaResumable(context, uri, "general", declaredMime = mime, appealToken = token)
     }
     fun updateProfile(context: Context, payload: JSONObject): ApiResult = request(context, "PUT", "/api/v1/auth/profile", payload.toString())
@@ -314,31 +375,48 @@ object ApiClient {
                 if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
             } ?: "upload.bin"
             val size = context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
-            if (size <= 0L || size > 500L * 1024 * 1024) return ApiResult(false, 413, "File size is invalid or exceeds 500 MiB")
+            // size < 0 = unknown length (common with some content:// providers). Reject only known-invalid sizes.
+            if (size == 0L || size > 500L * 1024 * 1024) return ApiResult(false, 413, "File size is invalid or exceeds 500 MiB")
             if (purpose == "chat" && size > 25L * 1024 * 1024) return ApiResult(false, 413, "Chat attachments are limited to 25 MiB")
             if (mime.startsWith("image/") && size > 25L * 1024 * 1024) return ApiResult(false, 413, "Images are limited to 25 MiB before optimization")
             val session = if (storedUploadId.isNullOrBlank()) {
                 request(context, "POST", "/api/v1/marketplace/media/uploads", JSONObject().put("purpose", purpose).put("file_name", name).put("mime_type", mime).put("size_bytes", size).toString(), extraHeaders = uploadHeaders)
             } else request(context, "GET", "/api/v1/marketplace/media/uploads/$storedUploadId", extraHeaders = uploadHeaders)
-            if (!session.ok) { if (!storedUploadId.isNullOrBlank() && session.status in setOf(403, 404, 409)) uploadPrefs.edit().remove(uploadPreferenceKey).apply(); return session }
+            if (!session.ok) {
+                if (!storedUploadId.isNullOrBlank() && session.status in setOf(403, 404, 409)) {
+                    // The saved session is stale (server restarted, session expired or the
+                    // file changed). Drop it and start a fresh upload once, so the person
+                    // does not have to tap again after a 409.
+                    uploadPrefs.edit().remove(uploadPreferenceKey).apply()
+                    return uploadMediaResumable(context, uri, purpose, resumeUploadId = null, declaredMime = declaredMime, appealToken = appealToken)
+                }
+                return session
+            }
             val info = JSONObject(session.body)
             if (info.optString("status") == "completed") {
                 val completed = request(context, "POST", "/api/v1/marketplace/media/uploads/$storedUploadId/complete", "{}", extraHeaders = uploadHeaders)
                 if (completed.ok) uploadPrefs.edit().remove(uploadPreferenceKey).apply()
                 return completed
             }
-            if (!storedUploadId.isNullOrBlank() && (info.optLong("expected_size", -1L) != size || info.optString("mime_type") != mime)) return ApiResult(false, 409, "The selected file no longer matches the resumable upload session")
+            if (!storedUploadId.isNullOrBlank() && (info.optLong("expected_size", -1L) != size || info.optString("mime_type") != mime)) {
+                // Same stale-session case: the file no longer matches what was saved, so
+                // restart the upload cleanly instead of failing with 409.
+                uploadPrefs.edit().remove(uploadPreferenceKey).apply()
+                return uploadMediaResumable(context, uri, purpose, resumeUploadId = null, declaredMime = declaredMime, appealToken = appealToken)
+            }
             val uploadId = info.optString("upload_id", storedUploadId.orEmpty())
             uploadPrefs.edit().putString(uploadPreferenceKey, uploadId).apply()
             val chunkSize = info.optInt("chunk_size", 512 * 1024)
-            val expectedChunks = info.optInt("expected_chunks", ((size + chunkSize - 1) / chunkSize).toInt())
+            val expectedChunks = info.optInt("expected_chunks", if (size > 0L) ((size + chunkSize - 1) / chunkSize).toInt() else 0)
             var index = info.optInt("received_chunks", 0)
             val input = context.contentResolver.openInputStream(uri) ?: return ApiResult(false, 400, "Could not open selected file")
             input.use { stream ->
                 var skip = index.toLong() * chunkSize
                 while (skip > 0) { val count = stream.skip(skip); if (count <= 0) { if (stream.read() < 0) break else skip-- } else skip -= count }
                 while (index < expectedChunks) {
-                    val wanted = minOf(chunkSize, (size - index.toLong() * chunkSize).toInt())
+                    val remaining = if (size > 0L) (size - index.toLong() * chunkSize).toInt().coerceAtLeast(0) else chunkSize
+                    val wanted = minOf(chunkSize, remaining)
+                    if (wanted <= 0) break
                     val chunk = ByteArray(wanted)
                     var offset = 0
                     while (offset < wanted) { val count = stream.read(chunk, offset, wanted - offset); if (count < 0) break; offset += count }
@@ -346,8 +424,25 @@ object ApiClient {
                     val requestBuilder = Request.Builder().url("$root/api/v1/marketplace/media/uploads/$uploadId/chunks/$index")
                     uploadHeaders.forEach { (key, value) -> requestBuilder.header(key, value) }
                     val request = requestBuilder.put(chunk.toRequestBody("application/octet-stream".toMediaTypeOrNull())).build()
-                    val result = realtimeClient.newCall(request).execute().use { response -> response.code to (response.body?.string().orEmpty()) }
-                    if (result.first !in 200..299) return ApiResult(false, result.first, JSONObject().put("upload_id", uploadId).put("next_chunk_index", index).put("error", result.second).toString())
+                    // A chunk that fails on a flaky connection is retried (network errors,
+                    // 5xx, 429) instead of aborting the whole upload.
+                    var chunkStatus = 0
+                    var chunkBody = ""
+                    var attempt = 0
+                    while (true) {
+                        try {
+                            realtimeClient.newCall(request).execute().use { response ->
+                                chunkStatus = response.code
+                                chunkBody = response.body?.string().orEmpty()
+                            }
+                        } catch (_: IOException) { chunkStatus = 0; chunkBody = "network error" }
+                        if (chunkStatus in 200..299) break
+                        val retryable = chunkStatus == 0 || chunkStatus >= 500 || chunkStatus == 429
+                        attempt++
+                        if (!retryable || attempt >= 3) break
+                        try { Thread.sleep(400L * attempt) } catch (_: InterruptedException) { }
+                    }
+                    if (chunkStatus !in 200..299) return ApiResult(false, chunkStatus, JSONObject().put("upload_id", uploadId).put("next_chunk_index", index).put("error", chunkBody).toString())
                     index++
                 }
             }
@@ -555,6 +650,7 @@ object ApiClient {
     }
 
     fun connectChat(context: Context, conversationId: String, listener: WebSocketListener): WebSocket? {
+        restoreSession(context)
         val root = baseUrl(context)
         if (root.isBlank()) return null
         val wsRoot = root.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
@@ -565,6 +661,7 @@ object ApiClient {
     }
 
     fun connectLive(context: Context, liveId: String, listener: WebSocketListener): WebSocket? {
+        restoreSession(context)
         val root = baseUrl(context)
         if (root.isBlank()) return null
         val wsRoot = root.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://")
@@ -651,7 +748,15 @@ object ApiClient {
         val result = request(context, "POST", "/api/v1/auth/logout", "{}")
         sessionCookie = null
         currentUserIdValue = null
+        wipePersistedSession(context)
         return result
+    }
+
+    /** Wipes the in-memory session even when the server could not be reached. */
+    fun clearLocalSession(context: Context? = null) {
+        sessionCookie = null
+        currentUserIdValue = null
+        if (context != null) wipePersistedSession(context)
     }
 
     private fun readLimited(input: InputStream, maxBytes: Int = 25 * 1024 * 1024): ByteArray {
@@ -669,6 +774,20 @@ object ApiClient {
     }
 
     private fun request(context: Context, method: String, path: String, body: String? = null, captureCookie: Boolean = false, extraHeaders: Map<String, String> = emptyMap()): ApiResult {
+        // GET calls are safe to repeat, so a dropped connection gets one automatic retry.
+        val attempts = if (method == "GET") 2 else 1
+        var last: ApiResult? = null
+        repeat(attempts) { attempt ->
+            val result = doRequest(context, method, path, body, captureCookie, extraHeaders)
+            if (result.ok || result.status != 0 || attempt == attempts - 1) return result
+            last = result
+            try { Thread.sleep(300L) } catch (_: InterruptedException) { }
+        }
+        return last ?: doRequest(context, method, path, body, captureCookie, extraHeaders)
+    }
+
+    private fun doRequest(context: Context, method: String, path: String, body: String? = null, captureCookie: Boolean = false, extraHeaders: Map<String, String> = emptyMap()): ApiResult {
+        restoreSession(context)
         val root = baseUrl(context)
         if (root.isBlank()) return ApiResult(false, 0, "Set the GLOBAL SOUQ API base URL first.")
         return try {
@@ -690,6 +809,7 @@ object ApiClient {
             if (captureCookie) {
                 val setCookie = connection.getHeaderField("Set-Cookie")
                 if (!setCookie.isNullOrBlank()) sessionCookie = setCookie.substringBefore(';')
+                persistSession(context)
             }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream

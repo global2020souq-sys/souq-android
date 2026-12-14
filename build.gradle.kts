@@ -14,8 +14,8 @@ android {
         applicationId = "com.globalsouq.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 196
-        versionName = "19.6"
+        versionCode = 197
+        versionName = "19.7"
         buildConfigField("String", "API_BASE_URL", "\"$configuredApiBaseUrl\"")
     }
     applicationVariants.all {

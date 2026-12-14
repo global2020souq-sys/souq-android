@@ -230,6 +230,7 @@ private fun GlobalSouqApp() {
         logoutScope.launch {
             kotlinx.coroutines.withTimeoutOrNull(5000L) { withContext(Dispatchers.IO) { runCatching { ApiClient.logout(appContext) } } }
             ApiClient.clearLocalSession(appContext)
+            SouqCache.clear(appContext)
             appContext.getSharedPreferences("gsq_auth_ui", android.content.Context.MODE_PRIVATE).edit().putBoolean("just_verified", false).apply()
             backStack.clear()
             screen = Screen.LOGIN
@@ -3556,12 +3557,12 @@ private fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: (
     var comments by remember { mutableStateOf(JSONArray()) }
     var commentDraft by remember { mutableStateOf("") }
 
-    // ---------- marketplace state ----------
-    var trending by remember { mutableStateOf(JSONArray()) }
-    var fresh by remember { mutableStateOf(JSONArray()) }
-    var featuredStores by remember { mutableStateOf(JSONArray()) }
-    var reelItems by remember { mutableStateOf(JSONArray()) }
-    var categoryNames by remember { mutableStateOf(listOf<String>()) }
+    // ---------- marketplace state (seeded from the local cache for instant, offline-friendly start) ----------
+    var trending by remember { mutableStateOf(runCatching { JSONArray(SouqCache.load(context, "home_trending") ?: "[]") }.getOrDefault(JSONArray())) }
+    var fresh by remember { mutableStateOf(runCatching { JSONArray(SouqCache.load(context, "home_fresh") ?: "[]") }.getOrDefault(JSONArray())) }
+    var featuredStores by remember { mutableStateOf(runCatching { JSONArray(SouqCache.load(context, "home_stores") ?: "[]") }.getOrDefault(JSONArray())) }
+    var reelItems by remember { mutableStateOf(runCatching { JSONArray(SouqCache.load(context, "home_reels") ?: "[]") }.getOrDefault(JSONArray())) }
+    var categoryNames by remember { mutableStateOf(SouqCache.load(context, "home_categories")?.let { cached -> runCatching { homeCategoryLabels(cached) }.getOrNull() } ?: listOf<String>()) }
     var activeCategory by remember { mutableStateOf("") }
     var categoryProducts by remember { mutableStateOf(JSONArray()) }
     var categoryLoading by remember { mutableStateOf(false) }
@@ -3607,21 +3608,32 @@ private fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: (
         homeLoading = true
         homeError = ""
         val categoryResult = withContext(Dispatchers.IO) { ApiClient.marketplaceCategories(context) }
-        if (categoryResult.ok) categoryNames = homeCategoryLabels(categoryResult.body)
+        if (categoryResult.ok) {
+            categoryNames = homeCategoryLabels(categoryResult.body)
+            SouqCache.save(context, "home_categories", categoryResult.body)
+        }
         val trendingResult = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, "", sort = "best_selling", locale = language) }
         if (trendingResult.ok) {
             trending = homeProductsOf(trendingResult.body)
             featuredStores = runCatching { JSONObject(trendingResult.body).optJSONArray("stores") ?: JSONArray() }.getOrDefault(JSONArray())
+            SouqCache.save(context, "home_trending", trending.toString())
+            SouqCache.save(context, "home_stores", featuredStores.toString())
         }
         val freshResult = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, "", sort = "newest", locale = language) }
         if (freshResult.ok) {
             fresh = homeProductsOf(freshResult.body)
             if (featuredStores.length() == 0) featuredStores = runCatching { JSONObject(freshResult.body).optJSONArray("stores") ?: JSONArray() }.getOrDefault(JSONArray())
+            SouqCache.save(context, "home_fresh", fresh.toString())
+            SouqCache.save(context, "home_stores", featuredStores.toString())
         }
         val reelsResult = withContext(Dispatchers.IO) { ApiClient.reels(context) }
-        if (reelsResult.ok) reelItems = homeReelsOf(reelsResult.body)
+        if (reelsResult.ok) {
+            reelItems = homeReelsOf(reelsResult.body)
+            SouqCache.save(context, "home_reels", reelItems.toString())
+        }
         homeLoading = false
-        if (!trendingResult.ok && !freshResult.ok) {
+        // With a local cache in place, only show the error card when there is nothing at all to show.
+        if (!trendingResult.ok && !freshResult.ok && trending.length() == 0 && fresh.length() == 0) {
             homeError = uiText(
                 language,
                 "تعذر تحميل المنتجات المميزة. تحقق من الاتصال ثم أعد المحاولة.",

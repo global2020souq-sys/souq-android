@@ -1,10 +1,29 @@
 package com.globalsouq.app
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -18,30 +37,31 @@ import androidx.compose.ui.unit.sp
 
 /** Shared visual language for every GLOBAL SOUQ Android surface. */
 internal object SouqPalette {
-    val Petrol = Color(0xFF123B3A)
-    val PetrolDeep = Color(0xFF0D2C2B)
-    val PetrolSoft = Color(0xFF28534E)
-    val Copper = Color(0xFFB98255)
-    val Ivory = Color(0xFFF4F1EA)
-    val WarmWhite = Color(0xFFFFFEFC)
-    val Charcoal = Color(0xFF171A19)
-    val Muted = Color(0xFF626963)
-    val LightStone = Color(0xFFE8E4DA)
+    // GLOBAL SOUQ — royal emerald + gold identity (matches the live app's teal/gold, elevated)
+    val Petrol = Color(0xFF0E2B25)       // deep emerald
+    val PetrolDeep = Color(0xFF071D18)  // near-black emerald
+    val PetrolSoft = Color(0xFF1D4A40)  // soft emerald
+    val Copper = Color(0xFFD9A441)      // royal gold accent
+    val Ivory = Color(0xFFF5F1E6)       // bone
+    val WarmWhite = Color(0xFFFFFDF7)
+    val Charcoal = Color(0xFF0B1F1A)
+    val Muted = Color(0xFF6E7B74)
+    val LightStone = Color(0xFFE3E9E2)
 }
 
 internal val SouqShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(18.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(30.dp)
+    extraSmall = RoundedCornerShape(12.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(30.dp),
+    extraLarge = RoundedCornerShape(36.dp)
 )
 
 internal val SouqTypography = Typography().copy(
-    displaySmall = TextStyle(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
-    headlineLarge = TextStyle(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.35).sp),
-    headlineMedium = TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold),
-    headlineSmall = TextStyle(fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.Bold),
+    displaySmall = TextStyle(fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
+    headlineLarge = TextStyle(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.35).sp),
+    headlineMedium = TextStyle(fontSize = 26.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold),
+    headlineSmall = TextStyle(fontSize = 23.sp, lineHeight = 29.sp, fontWeight = FontWeight.ExtraBold),
     titleLarge = TextStyle(fontSize = 20.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold),
     titleMedium = TextStyle(fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
     titleSmall = TextStyle(fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
@@ -93,8 +113,270 @@ internal fun SouqBrandHero(title: String, subtitle: String, actionLabel: String,
 }
 
 @Composable
-internal fun SouqInfoCard(content: @Composable ColumnScope.() -> Unit, modifier: Modifier = Modifier) {
+internal fun SouqInfoCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(modifier = modifier.fillMaxWidth(), shape = SouqShapes.medium, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
+}
+
+internal class SouqNavItem(val label: String, val icon: ImageVector, val selected: Boolean, val onClick: () -> Unit)
+
+/** Bottom navigation: rounded sheet, selected tab gets a petrol pill behind its icon. */
+@Composable
+internal fun SouqBottomBar(items: List<SouqNavItem>) {
+    val haptic = LocalHapticFeedback.current
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
+        shadowElevation = 14.dp,
+        tonalElevation = 0.dp
+    ) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { item ->
+                val pill by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "souq-nav-pill")
+                val ink by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "souq-nav-ink")
+                val iconScale by animateFloatAsState(if (item.selected) 1.16f else 1f, label = "souq-nav-scale")
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); item.onClick() }.padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Box(Modifier.width(54.dp).height(30.dp).background(pill, RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+                        Icon(item.icon, contentDescription = item.label, tint = ink, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
+                    }
+                    Text(
+                        item.label,
+                        maxLines = 1,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Round glass button used on the video rail (like, comment, save, share...). */
+@Composable
+internal fun SouqReelAction(icon: ImageVector, label: String, onClick: () -> Unit, tint: Color = Color.White) {
+    Column(
+        Modifier.clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Box(Modifier.size(46.dp).background(Color(0x66000000), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
+        }
+        if (label.isNotBlank()) Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+}
+
+/** Round avatar showing the first letter of a name (stores, chats). */
+@Composable
+internal fun SouqAvatarInitial(name: String, size: androidx.compose.ui.unit.Dp) {
+    // Warm petrol-to-copper gradient keeps avatars on-brand in light and dark.
+    Box(
+        Modifier.size(size)
+            .background(
+                Brush.linearGradient(listOf(SouqPalette.Petrol, SouqPalette.PetrolSoft, SouqPalette.Copper.copy(alpha = 0.85f))),
+                CircleShape
+            )
+            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(name.trim().take(1).uppercase().ifBlank { "S" }, color = SouqPalette.Ivory, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Small copper counter bubble (unread messages, notifications). */
+@Composable
+internal fun SouqBadge(count: Int) {
+    Box(Modifier.defaultMinSize(minWidth = 22.dp, minHeight = 22.dp).background(SouqPalette.Copper, CircleShape).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+        Text(if (count > 99) "99+" else count.toString(), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** Home hero: dark gradient, soft gold/white discs and an embedded search pill. */
+@Composable
+internal fun SouqHomeHero(title: String, subtitle: String, searchLabel: String, onSearch: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(listOf(SouqPalette.PetrolDeep, SouqPalette.Petrol, SouqPalette.PetrolSoft)))) {
+        // Diagonal light sheen for depth, matching the auth hero.
+        Box(
+            Modifier.matchParentSize().graphicsLayer { rotationZ = -18f }
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color.White.copy(alpha = 0.06f), Color.Transparent)
+                    )
+                )
+        )
+        Box(Modifier.align(Alignment.TopEnd).offset(x = 40.dp, y = (-40).dp).size(150.dp).background(SouqPalette.Copper.copy(alpha = 0.22f), CircleShape))
+        Box(Modifier.align(Alignment.BottomStart).offset(x = (-30).dp, y = 30.dp).size(110.dp).background(Color.White.copy(alpha = 0.07f), CircleShape))
+        // Small copper ring accent, echoing the brand mark's halo.
+        Box(
+            Modifier.align(Alignment.BottomEnd).offset(x = 26.dp, y = (-18).dp).size(56.dp)
+                .border(3.dp, SouqPalette.Copper.copy(alpha = 0.35f), CircleShape)
+        )
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("GLOBAL SOUQ", color = SouqPalette.Copper, style = MaterialTheme.typography.labelLarge, letterSpacing = 2.sp)
+            Text(title, color = Color.White, style = MaterialTheme.typography.headlineMedium)
+            Text(subtitle, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(6.dp))
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White).clickable(onClick = onSearch).padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Search icon sits on a copper disc instead of floating bare.
+                Box(Modifier.size(30.dp).background(SouqPalette.Copper.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+                    Icon(SouqIcons.Search, contentDescription = null, tint = SouqPalette.Copper, modifier = Modifier.size(19.dp))
+                }
+                Text(searchLabel, color = SouqPalette.Muted, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+/** Category tile: tinted icon badge, bold title, soft outline. */
+@Composable
+internal fun SouqTile(title: String, subtitle: String, icon: ImageVector, accent: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier.heightIn(min = 138.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, SouqPalette.Copper.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(Modifier.size(48.dp).background(accent.copy(alpha = 0.16f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(26.dp))
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Tap-to-pick date field (calendar dialog) that still produces YYYY-MM-DD for the API. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SouqDateField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    supportingText: String? = null,
+    readOnly: Boolean = false,
+    yearRange: IntRange = 1920..2100,
+    initialYearMillis: Long? = null
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = { Text(label) },
+            supportingText = if (supportingText != null) ({ Text(supportingText) }) else null,
+            leadingIcon = { Icon(Icons.Default.CalendarMonth, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp)
+        )
+        if (!readOnly) Box(Modifier.matchParentSize().clickable { open = true })
+    }
+    if (open) {
+        val state = rememberDatePickerState(initialDisplayedMonthMillis = initialYearMillis, yearRange = yearRange)
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    val millis = state.selectedDateMillis
+                    if (millis != null) onValueChange(java.time.Instant.ofEpochMilli(millis).atZone(java.time.ZoneOffset.UTC).toLocalDate().toString())
+                    open = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("✕") } }
+        ) { DatePicker(state = state) }
+    }
+}
+
+/** Wide action banner: tinted icon badge + title + one-line subtitle. */
+@Composable
+internal fun SouqBanner(title: String, subtitle: String, icon: ImageVector, container: Color, ink: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(container).clickable(onClick = onClick).padding(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Box(Modifier.size(52.dp).background(ink.copy(alpha = 0.14f), RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(28.dp))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = ink)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = ink.copy(alpha = 0.8f))
+        }
+    }
+}
+
+/** Small pill shortcut (icon + label) for horizontally scrolling quick-access rows. */
+@Composable
+internal fun SouqShortcut(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, SouqPalette.Copper.copy(alpha = 0.28f), RoundedCornerShape(50))
+            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+/** Friendly empty/placeholder state: tinted icon disc, title and one-line hint. */
+@Composable
+internal fun SouqEmptyState(icon: ImageVector, title: String, subtitle: String, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(Modifier.size(72.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(34.dp))
+        }
+        Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+    }
+}
+
+/** Six separate digit boxes backed by one invisible text field (keyboard opens automatically). */
+@Composable
+internal fun SouqOtpInput(value: String, onValueChange: (String) -> Unit, onDone: () -> Unit, length: Int = 6) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    androidx.compose.foundation.text.BasicTextField(
+        value = value,
+        onValueChange = { onValueChange(it.filter(Char::isDigit).take(length)) },
+        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onDone() }),
+        decorationBox = { innerTextField ->
+            Box(Modifier.fillMaxWidth()) {
+                Box(Modifier.size(1.dp).alpha(0f)) { innerTextField() }
+                Row(
+                    Modifier.fillMaxWidth().clickable { runCatching { focusRequester.requestFocus() } },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                ) {
+                    repeat(length) { index ->
+                        val digit = value.getOrNull(index)?.toString().orEmpty()
+                        val active = index == value.length
+                        Box(
+                            Modifier.size(width = 46.dp, height = 58.dp).clip(RoundedCornerShape(14.dp))
+                                .background(if (digit.isNotEmpty()) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                                .border(if (active) 2.dp else 1.dp, if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                            contentAlignment = Alignment.Center
+                        ) { Text(digit, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary) }
+                    }
+                }
+            }
+        }
+    )
 }

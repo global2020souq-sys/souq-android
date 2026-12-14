@@ -311,7 +311,7 @@ fun MarketplaceServicesScreen(language: String) {
                             else { suggestions = JSONArray(); status = "تعذر الحصول على التوصيات: ${r.body}" }
                         } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { suggestions = JSONArray(); status = "تعذر الاتصال بمساعد الشراء: ${error.message}" }
                         finally { busy = false }
-                    } }, modifier = Modifier.fillMaxWidth()) { Text("اعثر على أفضل الخيارات") }
+                    } }, modifier = Modifier.fillMaxWidth()) { Text(uiText(language, "اعثر على أفضل الخيارات", "Find the best options", "باشترین بژاردەکان بدۆزەرەوە")) }
                 }
                 items(suggestions.length()) { i -> val p = suggestions.optJSONObject(i) ?: JSONObject(); SimpleDataCard(p.optString("title"), "${p.optString("store_name")} • ${p.optLong("price_minor") / 100.0} ${p.optString("currency")}", p.optString("reason", "ضمن الميزانية ومتوافق مع البحث")) }
             }

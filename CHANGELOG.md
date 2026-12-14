@@ -228,6 +228,24 @@ Only deprecation warnings remain (e.g. `Icons.Filled.ReceiptLong` → AutoMirror
   the app stays installable on devices without them.
 * New dependency: `androidx.security:security-crypto:1.1.0-alpha06`.
 
+## Build 32 — Local data layer + full audit (versionCode 197)
+
+* **New local data layer (`SouqCache.kt`)**: a tiny, safe, file-backed cache that stores
+  the home feed (trending, fresh, featured stores, reels, categories) on the device.
+  The home screen now opens instantly with the last known data and refreshes in the
+  background, and it still shows content on a weak or absent connection. Writes are
+  atomic (no half-written files), every read is failure-proof, nothing sensitive is
+  ever cached, and the cache is wiped on logout.
+* **Smarter error handling**: the "could not load" card now only appears when there is
+  no data at all to show — cached content counts as content, so a failed refresh on a
+  weak network no longer blanks the home screen.
+* **Full audit**: every Kotlin file was syntax-checked with the Kotlin 2.0 compiler
+  (no syntax errors found), all helper signatures used by the new home grid and store
+  circles were verified against their definitions, and the whole tree was brace/paren
+  balanced.
+* Bumped to versionCode 197 / versionName "19.7": the APK installs as
+  `GLOBAL_SOUQ_v19.7_b197.apk`.
+
 ## Build 31 — APK naming fix (versionCode 196)
 
 * **The APK file now carries its version in its name**: the build produces

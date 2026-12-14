@@ -1,8 +1,14 @@
 package com.globalsouq.app
 
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.ui.draw.clip
 
 import androidx.compose.foundation.layout.size
 
@@ -48,6 +54,8 @@ private data class SettingsEntry(
     val icon: androidx.compose.ui.graphics.vector.ImageVector, val detailKey: String? = null
 )
 
+private data class SettingsSection(val title: String, val subtitle: String, val indexes: List<Int>)
+
 @Composable
 fun SettingsScreen(
     language: String,
@@ -58,6 +66,7 @@ fun SettingsScreen(
     onDarkModeChange: (Boolean) -> Unit
 ) {
     var selected by remember { mutableStateOf<SettingsEntry?>(null) }
+    BackHandler(enabled = selected != null) { selected = null }
     val entries = remember {
         listOf(
             SettingsEntry("account", "مركز الحساب والمعلومات الشخصية", "معلومات الحساب وإدارته", Icons.Default.AccountCircle),
@@ -76,6 +85,18 @@ fun SettingsScreen(
             SettingsEntry("about", "حول GLOBAL SOUQ وإصدار التطبيق", "معلومات التطبيق", Icons.Default.Info)
         )
     }
+    // The settings home is a real control centre: six titled sections, each with its own
+    // SouqSectionBar, so nothing reads as one long anonymous list of fourteen rows.
+    val sections = remember {
+        listOf(
+            SettingsSection("الحساب والأمان", "بياناتك وحمايتها وخصوصيتك", listOf(0, 1, 2)),
+            SettingsSection("التنبيهات", "ما يصلك فوراً وما يبقى صامتاً", listOf(3)),
+            SettingsSection("التطبيق والمظهر", "شكل التطبيق ولغته", listOf(4, 5)),
+            SettingsSection("المحتوى والتواصل", "الرسائل والتعليقات والحظر", listOf(6, 7, 8)),
+            SettingsSection("التاجر والتوثيق", "متجرك وشارة التوثيق", listOf(9, 10)),
+            SettingsSection("المساعدة والقوانين", "الدعم والسياسات وعن التطبيق", listOf(11, 12, 13))
+        )
+    }
     val page = selected
     if (page == null) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
@@ -90,20 +111,20 @@ fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("GLOBAL SOUQ", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("مركز التحكم بحسابك وتجربتك", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("الإعدادات والخصوصية", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Text("v${BuildConfig.VERSION_NAME}", Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
                         }
                     }
                 }
             }
-            items(entries.size) { index ->
-                val entry = entries[index]
-                Card(Modifier.fillMaxWidth().clickable { selected = entry }, shape = SouqShapes.medium, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { Icon(entry.icon, null, tint = MaterialTheme.colorScheme.primary) }
-                        Spacer(Modifier.width(13.dp))
-                        Column(Modifier.weight(1f)) { Text(entry.title, fontWeight = FontWeight.SemiBold); Spacer(Modifier.height(3.dp)); Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        Icon(Icons.Default.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+            sections.forEach { section ->
+                item(key = "section_${section.title}") {
+                    SouqSectionBar(section.title, subtitle = section.subtitle)
+                }
+                items(section.indexes.size, key = { i -> "entry_${section.indexes[i]}" }) { i ->
+                    val entry = entries[section.indexes[i]]
+                    SettingsEntryRow(entry) { selected = entry }
                 }
             }
         }
@@ -165,12 +186,12 @@ private fun SettingsInfoPage(
                 val result = withContext(Dispatchers.IO) { ApiClient.profile(context) }
                 if (result.ok) try {
                     val p = JSONObject(result.body)
-                    username = p.optString("username")
-                    displayName = p.optString("display_name")
-                    bio = p.optString("bio")
-                    email = p.optString("email")
-                    phone = p.optString("phone_e164")
-                    birthDate = p.optString("birth_date").take(10)
+                    username = souqCleanText(p.optString("username"))
+                    displayName = souqCleanText(p.optString("display_name"))
+                    bio = souqCleanText(p.optString("bio"))
+                    email = souqCleanText(p.optString("email"))
+                    phone = souqCleanText(p.optString("phone_e164"))
+                    birthDate = souqNormalizeBirthDate(p.optString("birth_date"))
                     preferredLanguage = p.optString("preferred_language", language)
                     countryId = p.optString("country_id").takeUnless { it.isBlank() || it == "null" }.orEmpty()
                     cityId = p.optString("city_id").takeUnless { it.isBlank() || it == "null" }.orEmpty()
@@ -199,7 +220,7 @@ private fun SettingsInfoPage(
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "رجوع") }
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
             Column(Modifier.weight(1f)) {
                 Text(entry.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -274,8 +295,8 @@ private fun SettingsInfoPage(
                                     Icon(if (current) Icons.Default.PhoneAndroid else Icons.Default.Devices, null, tint = MaterialTheme.colorScheme.primary)
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(session.optString("device_name").ifBlank { "جهاز غير معروف" }, fontWeight = FontWeight.SemiBold)
-                                        Text("آخر نشاط: ${session.optString("last_seen_at").replace("T", " ").take(19)}", style = MaterialTheme.typography.bodySmall)
+                                        Text(souqCleanText(session.optString("device_name")).ifBlank { "جهاز غير معروف" }, fontWeight = FontWeight.SemiBold)
+                                        Text("آخر نشاط: ${souqCleanText(session.optString("last_seen_at")).replace("T", " ").take(19)}", style = MaterialTheme.typography.bodySmall)
                                         if (current) Text("هذه الجلسة الحالية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
                                     if (!current && id.isNotBlank()) TextButton(enabled = !loading, onClick = { revokeTarget = session }) { Text("إنهاء") }
@@ -285,22 +306,48 @@ private fun SettingsInfoPage(
                     }
                 }
             }
-            "notifications" -> Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("تفضيلات عرض الإشعارات", fontWeight = FontWeight.Bold)
-                    SettingsSwitch("الرسائل والمحادثات", "إظهار إشعارات الرسائل", notifyMessages) { notifyMessages = it; prefs.edit().putBoolean("notify_messages", it).apply() }
-                    SettingsSwitch("المتابعة وطلبات المتابعة", "إظهار إشعارات المتابعين وطلبات المتابعة", notifyFollows) { notifyFollows = it; prefs.edit().putBoolean("notify_follows", it).apply() }
-                    SettingsSwitch("التفاعل الاجتماعي", "الإعجابات والتعليقات والمنشورات", notifySocial) { notifySocial = it; prefs.edit().putBoolean("notify_social", it).apply() }
-                    SettingsSwitch("الطلبات والعروض", "إشعارات الطلبات والعروض التجارية", notifyCommerce) { notifyCommerce = it; prefs.edit().putBoolean("notify_commerce", it).apply() }
-                    SettingsNote("هذه التفضيلات محلية على هذا الجهاز وتتحكم بتصنيف العرض فقط. لا ندّعي أنها توقف إشعارات النظام أو خادم Push؛ مزامنة Push تحتاج خدمة تفضيلات على الخادم.")
+            "notifications" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                    Box(Modifier.fillMaxWidth().background(SouqBrandGradient).padding(18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Notifications, null, tint = Color(0xFFF2C14E), modifier = Modifier.size(26.dp))
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column {
+                                Text("مركز الإشعارات", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+                                Text("اختر ما يصلك فوراً وما يبقى صامتاً", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
                 }
+                val activeCount = listOf(notifyMessages, notifyFollows, notifySocial, notifyCommerce).count { it }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.4f))) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Tune, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("الأنشطة المفعّلة: $activeCount من 4", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text(if (activeCount == 0) "الإشعارات صامتة" else if (activeCount == 4) "كل شيء مفعّل" else "مفعّل جزئياً", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                SettingsIconSwitch("الرسائل والمحادثات", "إشعارات الرسائل الجديدة والردود", Icons.Default.Mail, notifyMessages) { notifyMessages = it; prefs.edit().putBoolean("notify_messages", it).apply() }
+                SettingsIconSwitch("المتابعة وطلبات المتابعة", "متابعون جدد وطلبات متابعة معلّقة", Icons.Default.GroupAdd, notifyFollows) { notifyFollows = it; prefs.edit().putBoolean("notify_follows", it).apply() }
+                SettingsIconSwitch("التفاعل الاجتماعي", "الإعجابات والتعليقات والمنشورات", Icons.Default.Favorite, notifySocial) { notifySocial = it; prefs.edit().putBoolean("notify_social", it).apply() }
+                SettingsIconSwitch("الطلبات والعروض", "حالة الطلبات والعروض التجارية", Icons.Default.ShoppingBag, notifyCommerce) { notifyCommerce = it; prefs.edit().putBoolean("notify_commerce", it).apply() }
+                SettingsNote("هذه التفضيلات محلية على هذا الجهاز وتتحكم بتصنيف العرض فقط. لا ندّعي أنها توقف إشعارات النظام أو خادم Push؛ مزامنة Push تحتاج خدمة تفضيلات على الخادم.")
             }
-            "appearance" -> Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("المظهر", fontWeight = FontWeight.Bold)
-                    SettingsSwitch("الوضع الداكن", "تطبيق سمة داكنة على واجهة GLOBAL SOUQ", darkMode, onDarkModeChange)
-                    SettingsNote("يُحفظ اختيار المظهر على الجهاز ويُطبّق فوراً على الواجهة.")
+            "appearance" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("وضع العرض", fontWeight = FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            AppearancePreviewCard("الوضع الفاتح", selected = !darkMode, dark = false, modifier = Modifier.weight(1f)) { onDarkModeChange(false) }
+                            AppearancePreviewCard("الوضع الداكن", selected = darkMode, dark = true, modifier = Modifier.weight(1f)) { onDarkModeChange(true) }
+                        }
+                        SettingsNote("اضغط على المعاينة لتبديل المظهر فوراً. يُحفظ اختيارك على هذا الجهاز.")
+                    }
                 }
+                SettingsNote("الوضع الداكن يريح العين في الإضاءة المنخفضة ويوفر شحن البطارية على الشاشات AMOLED.")
             }
             "help" -> Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -318,18 +365,32 @@ private fun SettingsInfoPage(
                     SettingsNote("إرشادات الخصوصية الحالية: لا تشارك كلمة المرور أو رمز OTP، راجع الحسابات المحظورة، وامنح إذن الموقع عند الحاجة فقط.")
                 }
             }
-            "about" -> Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("GLOBAL SOUQ", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
-                    Text("الإصدار ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", style = MaterialTheme.typography.bodyMedium)
-                    Text("اللغة: $language", style = MaterialTheme.typography.bodySmall)
-                    Text("بيئة الاتصال: $apiHost", style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(onClick = {
-                        val text = "GLOBAL SOUQ ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) | Android ${Build.VERSION.RELEASE} | ${Build.MANUFACTURER} ${Build.MODEL}"
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GLOBAL SOUQ diagnostics", text))
-                        status = "تم نسخ معلومات الإصدار والجهاز. لا تتضمن كلمة المرور أو بيانات الجلسة."
-                    }) { Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("نسخ معلومات التشخيص") }
+            "about" -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(22.dp)) {
+                    Box(Modifier.fillMaxWidth().background(SouqBrandGradient).padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(Color.White.copy(alpha = 0.12f)).padding(4.dp), contentAlignment = Alignment.Center) { SouqBrandMark(Modifier.fillMaxSize()) }
+                            Spacer(Modifier.width(14.dp))
+                            Column {
+                                Text("GLOBAL SOUQ", color = Color.White, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleLarge)
+                                Text("سوق عالمي بين يديك", color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AboutRow("الإصدار", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                        AboutRow("اللغة", language)
+                        AboutRow("بيئة الاتصال", apiHost)
+                        HorizontalDivider()
+                        Button(onClick = {
+                            val text = "GLOBAL SOUQ ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) | Android ${Build.VERSION.RELEASE} | ${Build.MANUFACTURER} ${Build.MODEL}"
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("GLOBAL SOUQ diagnostics", text))
+                            status = "تم نسخ معلومات الإصدار والجهاز. لا تتضمن كلمة المرور أو بيانات الجلسة."
+                        }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("نسخ معلومات التشخيص") }
+                    }
                 }
             }
             else -> Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
@@ -474,7 +535,7 @@ private fun SettingsDetailScreen(
             val storesResult = withContext(Dispatchers.IO) { ApiClient.myStores(context) }
             if (storesResult.ok) try {
                 val arr = org.json.JSONArray(storesResult.body)
-                merchantStores = (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { Triple(it.optString("store_id"), it.optString("name"), it.optString("approval_status")) } }
+                merchantStores = (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { Triple(it.optString("store_id"), souqCleanText(it.optString("name")).ifBlank { "متجر" }, it.optString("approval_status")) } }
                 activeStoreId = merchantStores.firstOrNull { it.third == "approved" }?.first.orEmpty()
             } catch (_: Exception) { }
             val categoryResult = withContext(Dispatchers.IO) { ApiClient.marketplaceCategories(context) }
@@ -523,22 +584,25 @@ private fun SettingsDetailScreen(
         val blocks = settingsRequests[1]
         if (blocks.ok) try {
             val data = org.json.JSONArray(blocks.body)
-            blockedAccounts = (0 until data.length()).mapNotNull { idx -> data.optJSONObject(idx)?.let { it.optString("user_id") to it.optString("username") } }
+            blockedAccounts = (0 until data.length()).mapNotNull { idx -> data.optJSONObject(idx)?.let { it.optString("user_id") to souqCleanText(it.optString("username")).ifBlank { "مستخدم" } } }
         } catch (_: Exception) { serverStatus = "تعذر قراءة قائمة الحسابات المحظورة." }
         val mutes = settingsRequests[2]
         if (mutes.ok) try {
             val data = org.json.JSONArray(mutes.body)
-            mutedAccounts = (0 until data.length()).mapNotNull { idx -> data.optJSONObject(idx)?.let { it.optString("user_id") to it.optString("username") } }
+            mutedAccounts = (0 until data.length()).mapNotNull { idx -> data.optJSONObject(idx)?.let { it.optString("user_id") to souqCleanText(it.optString("username")).ifBlank { "مستخدم" } } }
         } catch (_: Exception) { serverStatus = "تعذر قراءة قائمة الحسابات المكتومة." }
         val pendingFollows = settingsRequests[3]
         if (pendingFollows.ok) try {
             val data = org.json.JSONArray(pendingFollows.body)
-            followRequests = (0 until data.length()).mapNotNull { idx -> data.optJSONObject(idx)?.let { it.optString("user_id") to it.optString("username") } }
+            followRequests = (0 until data.length()).mapNotNull { idx -> data.optJSONObject(idx)?.let { it.optString("user_id") to souqCleanText(it.optString("username")).ifBlank { "مستخدم" } } }
         } catch (_: Exception) { serverStatus = "تعذر قراءة طلبات المتابعة." }
         val verification = settingsRequests[4]
         if (verification.ok) try {
             val data = JSONObject(verification.body)
-            verificationStatus = if (data.optBoolean("is_verified", false)) "حسابك موثّق ✓" else if (data.optString("status").isBlank()) "لا يوجد طلب توثيق سابق." else "حالة طلب التوثيق: ${data.optString("status")}. ${data.optString("reviewer_note")}"
+            verificationStatus = if (data.optBoolean("is_verified", false)) "حسابك موثّق ✓" else if (data.optString("status").isBlank()) "لا يوجد طلب توثيق سابق." else {
+                val note = souqCleanText(data.optString("reviewer_note"))
+                if (note.isBlank()) "حالة طلب التوثيق: ${data.optString("status")}." else "حالة طلب التوثيق: ${data.optString("status")}. $note"
+            }
         } catch (_: Exception) { verificationStatus = "تعذر قراءة حالة التوثيق." }
         val entitlements = settingsRequests[5]
         if (entitlements.ok) try { JSONObject(entitlements.body).let { creatorFollowerCount = it.optInt("follower_count"); creatorEligible = it.optBoolean("channel_eligible") } } catch (_: Exception) { serverStatus = "تعذر قراءة صلاحيات القنوات." }
@@ -657,7 +721,7 @@ private fun SettingsDetailScreen(
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "رجوع") }
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع") }
                 Column(Modifier.weight(1f)) {
                     Text(pageTitle, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Text("إعدادات GLOBAL SOUQ", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -674,7 +738,7 @@ private fun SettingsDetailScreen(
                         if (result.ok) try {
                             val array = org.json.JSONArray(result.body)
                             savedPostsSummary = if (array.length() == 0) "لا توجد منشورات محفوظة." else buildString {
-                                for (index in 0 until array.length()) { val item = array.optJSONObject(index) ?: continue; append("• ").append(item.optString("body").ifBlank { "منشور يحتوي على وسائط" }).append("\n\n") }
+                                for (index in 0 until array.length()) { val item = array.optJSONObject(index) ?: continue; append("• ").append(souqCleanText(item.optString("body")).ifBlank { "منشور يحتوي على وسائط" }).append("\n\n") }
                             }
                             savedPostsDialog = true
                         } catch (_: Exception) { serverStatus = "تعذر قراءة المنشورات المحفوظة." }
@@ -929,38 +993,124 @@ private fun SettingsDetailScreen(
 }
 
 @Composable
+private fun SettingsEntryRow(entry: SettingsEntry, onClick: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = SouqShapes.medium,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) { Icon(entry.icon, null, tint = MaterialTheme.colorScheme.primary) }
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(entry.title, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(3.dp))
+                Text(entry.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun SettingsIconSwitch(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onChecked: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.secondaryContainer), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChecked, enabled = enabled)
+    }
+}
+
+@Composable
+private fun AppearancePreviewCard(
+    title: String,
+    selected: Boolean,
+    dark: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val edge = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    Card(
+        modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = if (dark) Color(0xFF10241F) else Color(0xFFFFFDF7)),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, edge)
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.fillMaxWidth(0.55f).height(8.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFFD9A441) else Color(0xFF0E2B25)))
+            Box(Modifier.fillMaxWidth(0.8f).height(6.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFF1D4A40) else Color(0xFFE3E9E2)))
+            Box(Modifier.fillMaxWidth(0.4f).height(6.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFF2A5A50) else Color(0xFFD9A441)))
+            Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = if (dark) Color(0xFFF5F1E6) else Color(0xFF0B1F1A))
+        }
+    }
+}
+
+@Composable
+private fun AboutRow(label: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(110.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
 private fun SettingsGroup(id: String, title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, expanded: String, onToggle: (String) -> Unit, content: @Composable ColumnScope.() -> Unit) {
     if (expanded != id) return
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-        Column(Modifier.padding(14.dp)) {
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(2.dp)) {
+        Column(Modifier.padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                Box(Modifier.size(44.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary) }
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                Icon(Icons.Default.Tune, null)
+                Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Bold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            if (expanded == id) { HorizontalDivider(Modifier.padding(vertical = 10.dp)); content() }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp)); content()
         }
     }
 }
 
 @Composable
 private fun SettingsSwitch(title: String, subtitle: String, checked: Boolean, enabled: Boolean = true, onChecked: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.Medium); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Switch(checked = checked, onCheckedChange = onChecked, enabled = enabled)
     }
 }
 
 @Composable
 private fun SettingsAction(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(10.dp)); Column { Text(title, fontWeight = FontWeight.Medium); Text(subtitle, style = MaterialTheme.typography.bodySmall) }
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = MaterialTheme.colorScheme.secondary) }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) { Text(title, fontWeight = FontWeight.SemiBold); Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun SettingsNote(text: String) { Text(text, Modifier.fillMaxWidth().padding(vertical = 5.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+private fun SettingsNote(text: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)).padding(12.dp)) {
+        Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+    }
+}
 
 private fun permissionLabel(permission: String): String = when (permission) {
     Manifest.permission.CAMERA -> "الكاميرا"
