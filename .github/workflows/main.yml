@@ -1,24 +1,62 @@
 name: Build APK
+run-name: Build APK #${{ github.run_number }}
+
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'souq_build_*.zip'
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip project
-        run: unzip -qo "$(ls souq_build_*.zip | sort | tail -n 1)" -d proj
+
+      - name: Pick the newest zip and find the project inside it
+        id: pick
+        run: |
+          set -euo pipefail
+          ZIP="$(ls souq_build_*.zip | sort -V | tail -n 1)"
+          echo "Using zip: $ZIP"
+          rm -rf proj && mkdir proj
+          unzip -qo "$ZIP" -d proj
+          SETTINGS="$(find proj -maxdepth 3 -name settings.gradle.kts | head -n 1)"
+          if [ -z "$SETTINGS" ]; then echo "::error::No settings.gradle.kts found inside $ZIP"; exit 1; fi
+          ROOT="$(dirname "$SETTINGS")"
+          VERSION="$(grep -m1 'versionName' "$ROOT/app/build.gradle.kts" | sed -E 's/.*"([^"]+)".*/\1/')"
+          CODE="$(grep -m1 'versionCode' "$ROOT/app/build.gradle.kts" | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+          echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "root=$ROOT" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "### Building \`$ZIP\` -> v$VERSION (build $CODE)" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
       - name: Build debug APK
-        working-directory: proj
-        run: gradle --no-daemon :app:assembleDebug -PGSQ_API_BASE_URL="https://api.example.com"
+        working-directory: ${{ steps.pick.outputs.root }}
+        run: |
+          BASE="${{ vars.GSQ_API_BASE_URL }}"
+          if [ -z "$BASE" ]; then BASE="http://127.0.0.1:8080"; fi
+          gradle --no-daemon :app:assembleDebug -PGSQ_API_BASE_URL="$BASE"
+
+      - name: Verify the APK version
+        run: |
+          APK="$(ls ${{ steps.pick.outputs.root }}/app/build/outputs/apk/debug/*.apk | head -n 1)"
+          echo "APK file: $APK"
+          AAPT="$(ls $ANDROID_HOME/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          "$AAPT" dump badging "$APK" | grep -E "^package:" | tee -a "$GITHUB_STEP_SUMMARY" || true
+
       - uses: actions/upload-artifact@v4
         with:
-          name: GLOBAL_SOUQ_debug_apk
-          path: proj/app/build/outputs/apk/debug/*.apk
+          name: GLOBAL_SOUQ_v${{ steps.pick.outputs.version }}_run${{ github.run_number }}
+          path: ${{ steps.pick.outputs.root }}/app/build/outputs/apk/debug/*.apk
