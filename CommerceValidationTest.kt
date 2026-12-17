@@ -311,7 +311,7 @@ class CommerceValidationTest {
     }
 
     @Test
-    fun `end before start is rejected`() {
+    fun `opportunity window end before start is rejected`() {
         assertFalse(isValidOpportunityWindow("2026-02-01T00:00:00Z", "2026-01-01T00:00:00Z"))
     }
 
