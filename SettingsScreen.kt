@@ -262,6 +262,46 @@ private fun SettingsInfoPage(
                         }, modifier = Modifier.fillMaxWidth()) { Text(if (loading) "جارٍ الحفظ…" else "حفظ معلومات الحساب") }
                     }
                 }
+                // Account deletion (AUDIT_REPORT #6): UI is ready, ApiClient.deleteAccount waits for the server endpoint.
+                var deleteDialog by remember { mutableStateOf(false) }
+                var deleteConfirm by remember { mutableStateOf("") }
+                Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("حذف الحساب", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                        SettingsNote("يمكنك طلب حذف حسابك وبياناته. سيُطلب منك التأكيد قبل إرسال الطلب.")
+                        OutlinedButton(enabled = !loading, onClick = { deleteConfirm = ""; deleteDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("حذف حسابي", color = MaterialTheme.colorScheme.error) }
+                        if (BuildConfig.ACCOUNT_DELETION_URL.isNotBlank()) TextButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.ACCOUNT_DELETION_URL))) } }) { Text("طلب الحذف عبر صفحة الموقع") }
+                    }
+                }
+                if (deleteDialog) AlertDialog(
+                    onDismissRequest = { if (!loading) deleteDialog = false },
+                    title = { Text("حذف الحساب نهائياً؟") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("لا يمكن التراجع بعد اكتمال الحذف. اكتب «حذف» للتأكيد.")
+                            OutlinedTextField(deleteConfirm, { deleteConfirm = it.take(10) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(enabled = !loading && deleteConfirm.trim() == "حذف", onClick = {
+                            scope.launch {
+                                loading = true
+                                val result = withContext(Dispatchers.IO) { ApiClient.deleteAccount(context) }
+                                loading = false
+                                deleteDialog = false
+                                if (result.ok) {
+                                    ApiClient.clearLocalSession(context)
+                                    ApiClient.sessionExpired.tryEmit(Unit) // back to sign-in
+                                } else status = when {
+                                    result.status == 501 && BuildConfig.ACCOUNT_DELETION_URL.isNotBlank() -> "حذف الحساب من داخل التطبيق غير متاح بعد. استخدم «طلب الحذف عبر صفحة الموقع»."
+                                    result.status == 501 -> "حذف الحساب من داخل التطبيق غير متاح بعد. تواصل مع الدعم لطلب الحذف."
+                                    else -> "تعذر حذف الحساب (${result.status}). حاول مجدداً."
+                                }
+                            }
+                        }) { Text(if (loading) "جارٍ الإرسال…" else "حذف نهائياً", color = MaterialTheme.colorScheme.error) }
+                    },
+                    dismissButton = { TextButton(enabled = !loading, onClick = { deleteDialog = false }) { Text("إلغاء") } }
+                )
             }
             "security" -> {
                 Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
@@ -361,7 +401,9 @@ private fun SettingsInfoPage(
             "legal" -> Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("الشروط والخصوصية", fontWeight = FontWeight.Bold)
-                    SettingsNote("لا يحتوي الإصدار الحالي على نصوص قانونية معتمدة قابلة للعرض من الخادم. لن نعرض ملخصاً على أنه بديل عن الشروط الرسمية. يجب نشر نسخ معتمدة من شروط الاستخدام وسياسة الخصوصية قبل إطلاق الخدمة للجمهور.")
+                    // The policy text is published by the project owner at a fixed URL set at build time (AUDIT_REPORT #7).
+                    if (BuildConfig.PRIVACY_POLICY_URL.isNotBlank()) Button(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(BuildConfig.PRIVACY_POLICY_URL))) } }, modifier = Modifier.fillMaxWidth()) { Text("عرض سياسة الخصوصية والشروط") }
+                    else SettingsNote("لا يحتوي الإصدار الحالي على نصوص قانونية معتمدة قابلة للعرض من الخادم. لن نعرض ملخصاً على أنه بديل عن الشروط الرسمية. يجب نشر نسخ معتمدة من شروط الاستخدام وسياسة الخصوصية قبل إطلاق الخدمة للجمهور.")
                     SettingsNote("إرشادات الخصوصية الحالية: لا تشارك كلمة المرور أو رمز OTP، راجع الحسابات المحظورة، وامنح إذن الموقع عند الحاجة فقط.")
                 }
             }
@@ -809,17 +851,11 @@ private fun SettingsDetailScreen(
             }
         }
         item {
-            SettingsGroup("permissions", "أذونات الجهاز", "الكاميرا وجهات الاتصال والميكروفون والوسائط والإشعارات", Icons.Default.PermDeviceInformation, expanded, ::toggleSection) {
-                val requested = buildList {
-                    add(Manifest.permission.CAMERA)
-                    add(Manifest.permission.READ_CONTACTS)
-                    add(Manifest.permission.RECORD_AUDIO)
-                    if (Build.VERSION.SDK_INT >= 33) {
-                        add(Manifest.permission.POST_NOTIFICATIONS)
-                        add(Manifest.permission.READ_MEDIA_IMAGES)
-                        add(Manifest.permission.READ_MEDIA_VIDEO)
-                    } else add(Manifest.permission.READ_EXTERNAL_STORAGE)
-                }
+            SettingsGroup("permissions", "أذونات الجهاز", "الميكروفون", Icons.Default.PermDeviceInformation, expanded, ::toggleSection) {
+                // Only permissions the app declares and uses: microphone for voice messages. Location is asked
+                // where it is used. No camera/notification code exists, contacts was never declared, and every
+                // picker uses GetContent, which needs no media permission (AUDIT_REPORT #5/#18).
+                val requested = listOf(Manifest.permission.RECORD_AUDIO)
                 requested.forEach { permission ->
                     val granted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -909,7 +945,7 @@ private fun SettingsDetailScreen(
                     val minor = decimalPrice.movePointRight(2).toLong()
                     val productType = if (productCategorySlug == "repair-parts") "repair_part" else "physical"
                     val result = withContext(Dispatchers.IO) { ApiClient.createMerchantProduct(context, activeStoreId, productCategoryId, productSku.trim(), productTitle.trim(), productDescription.trim(), productType, minor, productCurrency) }
-                    serverStatus = if (result.ok) "تم نشر المنتج بنجاح." else "تعذر نشر المنتج: ${result.body}"
+                    serverStatus = if (result.ok) "تم نشر المنتج بنجاح." else "تعذر نشر المنتج: ${result.errorText(language)}"
                     if (result.ok) productDialog = false
                 } }) { Text("نشر المنتج") } },
             dismissButton = { TextButton(onClick = { productDialog = false }) { Text("إلغاء") } })
@@ -920,7 +956,7 @@ private fun SettingsDetailScreen(
             text = { OutlinedTextField(verificationEvidence, { verificationEvidence = it }, label = { Text("معلومات وأدلة التوثيق (لا تضع كلمات مرور)") }, minLines = 3) },
             confirmButton = { TextButton(enabled = verificationEvidence.isNotBlank(), onClick = { scope.launch {
                 val result = withContext(Dispatchers.IO) { ApiClient.submitAccountVerification(context, JSONObject().put("description", verificationEvidence.trim())) }
-                serverStatus = if (result.ok) "تم إرسال طلب التوثيق وينتظر مراجعة الإدارة." else "تعذر إرسال طلب التوثيق: ${result.body}"
+                serverStatus = if (result.ok) "تم إرسال طلب التوثيق وينتظر مراجعة الإدارة." else "تعذر إرسال طلب التوثيق: ${result.errorText(language)}"
                 if (result.ok) verificationDialog = false
             } }) { Text("إرسال") } },
             dismissButton = { TextButton(onClick = { verificationDialog = false }) { Text("إلغاء") } })
@@ -940,7 +976,7 @@ private fun SettingsDetailScreen(
             } },
             confirmButton = { TextButton(enabled = channelName.trim().length >= 2, onClick = { scope.launch {
                 val result = withContext(Dispatchers.IO) { ApiClient.createCreatorChannel(context, channelName.trim(), channelDescription.trim()) }
-                serverStatus = if (result.ok) "تم إنشاء القناة بنجاح." else "تعذر إنشاء القناة: ${result.body}"
+                serverStatus = if (result.ok) "تم إنشاء القناة بنجاح." else "تعذر إنشاء القناة: ${result.errorText(language)}"
                 if (result.ok) channelDialog = false
             } }) { Text("إنشاء") } },
             dismissButton = { TextButton(onClick = { channelDialog = false }) { Text("إلغاء") } })
@@ -982,7 +1018,7 @@ private fun SettingsDetailScreen(
                     if (taxNumber.isNotBlank()) payload.put("tax_number", taxNumber.trim())
                     scope.launch {
                         val result = withContext(Dispatchers.IO) { ApiClient.submitBusinessApplication(context, payload) }
-                        merchantStatus = if (result.ok) "تم إرسال طلب التاجر. سيتواصل معك مالك المنصة للتحقق من المحل قبل الموافقة." else "تعذر إرسال الطلب: ${result.body}"
+                        merchantStatus = if (result.ok) "تم إرسال طلب التاجر. سيتواصل معك مالك المنصة للتحقق من المحل قبل الموافقة." else "تعذر إرسال الطلب: ${result.errorText(language)}"
                         if (result.ok) merchantDialog = false
                     }
                 }) { Text("إرسال الطلب") }

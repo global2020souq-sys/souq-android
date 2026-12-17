@@ -159,7 +159,7 @@ fun MarketplaceServicesScreen(language: String) {
                         if (uploaded.ok) {
                             val mediaId = try { JSONObject(uploaded.body).getString("media_id") } catch (_: Exception) { "" }
                             if (mediaId.isNotBlank()) uploadedIds += mediaId else failures += "تعذر قراءة معرّف إحدى الصور"
-                        } else failures += "فشل رفع صورة: ${uploaded.body}"
+                        } else failures += "فشل رفع صورة: ${uploaded.errorText(language)}"
                     } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { failures += (error.message ?: "خطأ رفع غير معروف") }
                 }
                 val next = JSONArray()
@@ -204,7 +204,7 @@ fun MarketplaceServicesScreen(language: String) {
                         val consent = withContext(Dispatchers.IO) { ApiClient.setLocationConsent(context, true) }
                         locationConsent = consent.ok
                         if (!consent.ok) {
-                            status = "تعذر تسجيل موافقة الموقع؛ لم نرسل الإحداثيات. ${consent.body}"
+                            status = "تعذر تسجيل موافقة الموقع؛ لم نرسل الإحداثيات. ${consent.errorText(language)}"
                         } else {
                             // Consent is persisted server-side. Keep it enabled only while this
                             // explicitly requested nearby lookup is running; revoke in finally.
@@ -214,7 +214,7 @@ fun MarketplaceServicesScreen(language: String) {
                                 status = "تم العثور على ${nearby.length()} موقع قريب."
                             } else {
                                 nearby = JSONArray()
-                                status = "تعذر تحميل الخريطة: ${map.body}"
+                                status = "تعذر تحميل الخريطة: ${map.errorText(language)}"
                             }
                         }
                     }
@@ -308,7 +308,7 @@ fun MarketplaceServicesScreen(language: String) {
                         try {
                             val r = withContext(Dispatchers.IO) { ApiClient.shoppingAssistant(context, assistantQuery.trim(), budgetMinor!!, "USD") }
                             if (r.ok) { suggestions = jsonArray(r.body); status = "نتائج البحث: ${suggestions.length()}" }
-                            else { suggestions = JSONArray(); status = "تعذر الحصول على التوصيات: ${r.body}" }
+                            else { suggestions = JSONArray(); status = "تعذر الحصول على التوصيات: ${r.errorText(language)}" }
                         } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { suggestions = JSONArray(); status = "تعذر الاتصال بمساعد الشراء: ${error.message}" }
                         finally { busy = false }
                     } }, modifier = Modifier.fillMaxWidth()) { Text(uiText(language, "اعثر على أفضل الخيارات", "Find the best options", "باشترین بژاردەکان بدۆزەرەوە")) }
@@ -346,8 +346,8 @@ fun MarketplaceServicesScreen(language: String) {
                                     (r.body.startsWith("Listing ") && r.body.contains(" was created, but media "))
                                 status = when {
                                     r.ok -> "تم نشر إعلان المستعمل."
-                                    listingWasCreated -> "تم إنشاء الإعلان، لكن تعذر ربط بعض الصور. حدّث القائمة ولا تعاود إرسال الإعلان. التفاصيل: ${r.body}"
-                                    else -> "تعذر النشر: ${r.body}"
+                                    listingWasCreated -> "تم إنشاء الإعلان، لكن تعذر ربط بعض الصور. حدّث القائمة ولا تعاود إرسال الإعلان. التفاصيل: ${r.errorText(language)}"
+                                    else -> "تعذر النشر: ${r.errorText(language)}"
                                 }
                                 if (listingWasCreated) { usedTitle = ""; usedDescription = ""; usedPrice = ""; usedMediaIds = JSONArray(); loadAll() }
                             } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر نشر الإعلان: ${error.message}" }
@@ -386,7 +386,7 @@ fun MarketplaceServicesScreen(language: String) {
                         busy = true
                         try {
                             val r = withContext(Dispatchers.IO) { ApiClient.createAuction(context, auctionTitle.trim(), startMinor!!, incrementMinor!!, "USD", Instant.parse(auctionStartsAt.trim()).toString(), Instant.parse(auctionEndsAt.trim()).toString(), usedListingId = auctionUsedId.trim()) }
-                            status = if (r.ok) "تم إنشاء المزاد." else "تعذر إنشاء المزاد: ${r.body}"
+                            status = if (r.ok) "تم إنشاء المزاد." else "تعذر إنشاء المزاد: ${r.errorText(language)}"
                             if (r.ok) { auctionTitle = ""; auctionUsedId = ""; auctionStartPrice = ""; loadAll() }
                         } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تحقق من السعر ووقت بداية ونهاية المزاد: ${error.message}" }
                         finally { busy = false }
@@ -412,7 +412,7 @@ fun MarketplaceServicesScreen(language: String) {
                         busy = true
                         try {
                             val r = withContext(Dispatchers.IO) { ApiClient.bidAuction(context, auctionId.trim(), bidMinor!!, bidKey) }
-                            status = if (r.ok) "تم تسجيل المزايدة." else "رفض الخادم المزايدة: ${r.body}"
+                            status = if (r.ok) "تم تسجيل المزايدة." else "رفض الخادم المزايدة: ${r.errorText(language)}"
                             if (r.ok) { bidAmount = ""; loadAll() }
                         } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إرسال المزايدة: ${error.message}" }
                         finally { busy = false }
@@ -424,14 +424,14 @@ fun MarketplaceServicesScreen(language: String) {
                 item { Text("مركز الثقة والتوثيق", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
                 item { Text("طلبات التوثيق تُرسل للمراجعة البشرية. شارة التوثيق لا تُمنح بمجرد إرسال الطلب.", style = MaterialTheme.typography.bodySmall) }
                 item { SimpleDataCard("حالة التوثيق الحالية", verificationStatus.optString("status", if (verificationStatus.optBoolean("is_verified")) "approved" else "لا يوجد طلب معتمد"), verificationStatus.optString("reviewer_note")) }
-                item { OutlinedTextField(verifyType, { verifyType = it }, label = { Text("النوع: identity / creator / professional") }, modifier = Modifier.fillMaxWidth()); OutlinedTextField(evidence, { evidence = it }, label = { Text("بيانات الإثبات بصيغة JSON") }, modifier = Modifier.fillMaxWidth(), minLines = 3); Button(enabled = !busy && verifyType in setOf("identity", "creator", "professional") && evidence.isNotBlank() && evidence.length <= 12000, onClick = { scope.launch { val parsed = try { JSONObject(evidence) } catch (_: Exception) { null }; if (parsed == null || parsed.length() == 0) { status = "بيانات الإثبات يجب أن تكون كائن JSON غير فارغ." } else { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.submitVerification(context, verifyType, parsed) }; status = if (r.ok) "تم إرسال طلب التوثيق للمراجعة." else "تعذر إرسال الطلب: ${r.body}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إرسال طلب التوثيق: ${error.message}" } finally { busy = false } } } }, modifier = Modifier.fillMaxWidth()) { Text("إرسال طلب التوثيق") } }
+                item { OutlinedTextField(verifyType, { verifyType = it }, label = { Text("النوع: identity / creator / professional") }, modifier = Modifier.fillMaxWidth()); OutlinedTextField(evidence, { evidence = it }, label = { Text("بيانات الإثبات بصيغة JSON") }, modifier = Modifier.fillMaxWidth(), minLines = 3); Button(enabled = !busy && verifyType in setOf("identity", "creator", "professional") && evidence.isNotBlank() && evidence.length <= 12000, onClick = { scope.launch { val parsed = try { JSONObject(evidence) } catch (_: Exception) { null }; if (parsed == null || parsed.length() == 0) { status = "بيانات الإثبات يجب أن تكون كائن JSON غير فارغ." } else { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.submitVerification(context, verifyType, parsed) }; status = if (r.ok) "تم إرسال طلب التوثيق للمراجعة." else "تعذر إرسال الطلب: ${r.errorText(language)}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إرسال طلب التوثيق: ${error.message}" } finally { busy = false } } } }, modifier = Modifier.fillMaxWidth()) { Text("إرسال طلب التوثيق") } }
                 item { Text("فتح نزاع / بلاغ ثقة", fontWeight = FontWeight.Bold) }
                 item {
                     OutlinedTextField(caseTargetType, { caseTargetType = it }, label = { Text("نوع الهدف: user / store / product / order / repair / auction / message") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(caseTargetId, { caseTargetId = it }, label = { Text("معرّف الهدف UUID") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(caseType, { caseType = it }, label = { Text("نوع الحالة: fraud / counterfeit / non_delivery / payment / harassment / unsafe / other") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(caseDescription, { caseDescription = it }, label = { Text("شرح المشكلة") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-                    Button(enabled = !busy && caseTargetType in setOf("user", "store", "product", "order", "repair", "auction", "message") && isUuid(caseTargetId) && caseType in setOf("fraud", "counterfeit", "non_delivery", "payment", "harassment", "unsafe", "other") && caseDescription.trim().length in 3..3000, onClick = { scope.launch { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.submitTrustCase(context, caseTargetType, caseTargetId.trim(), caseType, caseDescription.trim()) }; status = if (r.ok) "تم تسجيل البلاغ وإرساله للمراجعة." else "تعذر تسجيل البلاغ: ${r.body}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إرسال البلاغ: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("إرسال بلاغ الثقة") }
+                    Button(enabled = !busy && caseTargetType in setOf("user", "store", "product", "order", "repair", "auction", "message") && isUuid(caseTargetId) && caseType in setOf("fraud", "counterfeit", "non_delivery", "payment", "harassment", "unsafe", "other") && caseDescription.trim().length in 3..3000, onClick = { scope.launch { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.submitTrustCase(context, caseTargetType, caseTargetId.trim(), caseType, caseDescription.trim()) }; status = if (r.ok) "تم تسجيل البلاغ وإرساله للمراجعة." else "تعذر تسجيل البلاغ: ${r.errorText(language)}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إرسال البلاغ: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("إرسال بلاغ الثقة") }
                 }
                 item { Text("طلب الانضمام كتاجر", fontWeight = FontWeight.Bold) }
                 item {
@@ -441,12 +441,12 @@ fun MarketplaceServicesScreen(language: String) {
                     OutlinedTextField(businessType, { businessType = it }, label = { Text("نوع المتجر: retail / repair") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(businessCountryId, { businessCountryId = it }, label = { Text("معرّف الدولة UUID") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(businessPhone, { businessPhone = it }, label = { Text("رقم التواصل بصيغة دولية +34...") }, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = !busy && legalName.trim().length in 2..160 && businessStoreName.trim().length in 2..120 && isUuid(businessCountryId) && businessType in setOf("retail", "repair") && (businessPhone.isBlank() || businessPhone.matches(Regex("^\\+[1-9][0-9]{7,14}$"))), onClick = { scope.launch { busy = true; try { val payload = JSONObject().put("legal_name", legalName.trim()).put("country_id", businessCountryId.trim()).put("store_name", businessStoreName.trim()).put("store_type", businessType.trim()); if (businessPhone.isNotBlank()) payload.put("contact_phone", businessPhone.trim()); val r = withContext(Dispatchers.IO) { ApiClient.submitBusinessApplication(context, payload) }; status = if (r.ok) "تم إرسال طلب التاجر. انتظر مراجعة الإدارة." else "تعذر إرسال طلب التاجر: ${r.body}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إرسال طلب التاجر: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("إرسال طلب التحول إلى تاجر") }
+                    Button(enabled = !busy && legalName.trim().length in 2..160 && businessStoreName.trim().length in 2..120 && isUuid(businessCountryId) && businessType in setOf("retail", "repair") && (businessPhone.isBlank() || businessPhone.matches(Regex("^\\+[1-9][0-9]{7,14}$"))), onClick = { scope.launch { busy = true; try { val payload = JSONObject().put("legal_name", legalName.trim()).put("country_id", businessCountryId.trim()).put("store_name", businessStoreName.trim()).put("store_type", businessType.trim()); if (businessPhone.isNotBlank()) payload.put("contact_phone", businessPhone.trim()); val r = withContext(Dispatchers.IO) { ApiClient.submitBusinessApplication(context, payload) }; status = if (r.ok) "تم إرسال طلب التاجر. انتظر مراجعة الإدارة." else "تعذر إرسال طلب التاجر: ${r.errorText(language)}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إرسال طلب التاجر: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("إرسال طلب التحول إلى تاجر") }
                 }
             }
             "identity" -> {
                 item { Text("بطاقتي الرقمية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
-                item { Button(enabled = !busy, onClick = { scope.launch { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.digitalIdentityCard(context) }; if (r.ok) identity = jsonObject(r.body) else status = "تعذر تحديث البطاقة: ${r.body}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر تحديث البطاقة: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("تحديث البطاقة") } }
+                item { Button(enabled = !busy, onClick = { scope.launch { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.digitalIdentityCard(context) }; if (r.ok) identity = jsonObject(r.body) else status = "تعذر تحديث البطاقة: ${r.errorText(language)}" } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر تحديث البطاقة: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("تحديث البطاقة") } }
                 item {
                     val badges = identity.optJSONArray("badges") ?: JSONArray()
                     Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp)) { Column(Modifier.padding(18.dp)) {
@@ -474,7 +474,7 @@ fun MarketplaceServicesScreen(language: String) {
             "follows" -> {
                 item { Text("المتابعة الذكية", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
                 item { Text("يمكن متابعة فئة أو متجر أو شخص. أدخل المعرّف الذي حصلت عليه من صفحة العنصر.", style = MaterialTheme.typography.bodySmall) }
-                item { OutlinedTextField(followType, { followType = it }, label = { Text("النوع: category / store / person") }, modifier = Modifier.fillMaxWidth()); OutlinedTextField(followId, { followId = it }, label = { Text("معرّف العنصر UUID") }, modifier = Modifier.fillMaxWidth()); Button(enabled = !busy && followType in setOf("category", "store", "person") && isUuid(followId), onClick = { scope.launch { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.followInterest(context, followType, followId.trim(), true) }; status = if (r.ok) "تمت إضافة المتابعة." else "تعذرت المتابعة: ${r.body}"; if (r.ok) loadAll() } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذرت المتابعة: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("متابعة") } }
+                item { OutlinedTextField(followType, { followType = it }, label = { Text("النوع: category / store / person") }, modifier = Modifier.fillMaxWidth()); OutlinedTextField(followId, { followId = it }, label = { Text("معرّف العنصر UUID") }, modifier = Modifier.fillMaxWidth()); Button(enabled = !busy && followType in setOf("category", "store", "person") && isUuid(followId), onClick = { scope.launch { busy = true; try { val r = withContext(Dispatchers.IO) { ApiClient.followInterest(context, followType, followId.trim(), true) }; status = if (r.ok) "تمت إضافة المتابعة." else "تعذرت المتابعة: ${r.errorText(language)}"; if (r.ok) loadAll() } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذرت المتابعة: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("متابعة") } }
                 items(follows.length()) { i ->
                     val f = follows.optJSONObject(i) ?: JSONObject()
                     Card(Modifier.fillMaxWidth()) {
@@ -493,7 +493,7 @@ fun MarketplaceServicesScreen(language: String) {
                                         busy = true
                                         try {
                                             val r = withContext(Dispatchers.IO) { ApiClient.followInterest(context, type, id, false) }
-                                            status = if (r.ok) "تم إلغاء المتابعة." else "تعذر إلغاء المتابعة: ${r.body}"
+                                            status = if (r.ok) "تم إلغاء المتابعة." else "تعذر إلغاء المتابعة: ${r.errorText(language)}"
                                             if (r.ok) loadAll()
                                         } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إلغاء المتابعة: ${error.message}" }
                                         finally { busy = false }
@@ -514,7 +514,7 @@ fun MarketplaceServicesScreen(language: String) {
                     try {
                         val r = withContext(Dispatchers.IO) { ApiClient.setLocationConsent(context, false) }
                         if (r.ok) { locationConsent = false; nearby = JSONArray(); status = "تم إيقاف موافقة استخدام الموقع ومسح النتائج." }
-                        else status = "تعذر تأكيد إيقاف الموافقة لدى الخادم: ${r.body}"
+                        else status = "تعذر تأكيد إيقاف الموافقة لدى الخادم: ${r.errorText(language)}"
                     } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر إيقاف موافقة الموقع: ${error.message}" }
                     finally { busy = false }
                 } }) { Text("إيقاف موافقة الموقع ومسح النتائج") } }
@@ -528,7 +528,7 @@ fun MarketplaceServicesScreen(language: String) {
                     OutlinedTextField(opportunityTitle, { opportunityTitle = it }, label = { Text("عنوان الفرصة") }, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(opportunityDescription, { opportunityDescription = it }, label = { Text("التفاصيل") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
                     OutlinedTextField(opportunityStoreId, { opportunityStoreId = it }, label = { Text("معرّف المتجر UUID (مطلوب للعروض التجارية)") }, modifier = Modifier.fillMaxWidth())
-                    Button(enabled = !busy && opportunityType in setOf("merchant_offer", "limited_discount", "new_arrival", "new_service", "collaboration") && opportunityTitle.trim().length in 3..200 && opportunityDescription.length <= 2000 && (opportunityType == "collaboration" || isUuid(opportunityStoreId)) && (opportunityStoreId.isBlank() || isUuid(opportunityStoreId)), onClick = { scope.launch { busy = true; try { val store = opportunityStoreId.trim().takeIf { it.isNotBlank() }; val r = withContext(Dispatchers.IO) { ApiClient.createOpportunity(context, opportunityType, opportunityTitle.trim(), opportunityDescription.trim(), storeId = store) }; status = if (r.ok) "تم نشر الفرصة." else "رفض الخادم إنشاء الفرصة: ${r.body}"; if (r.ok) { opportunityTitle = ""; loadAll() } } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر نشر الفرصة: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("نشر فرصة") }
+                    Button(enabled = !busy && opportunityType in setOf("merchant_offer", "limited_discount", "new_arrival", "new_service", "collaboration") && opportunityTitle.trim().length in 3..200 && opportunityDescription.length <= 2000 && (opportunityType == "collaboration" || isUuid(opportunityStoreId)) && (opportunityStoreId.isBlank() || isUuid(opportunityStoreId)), onClick = { scope.launch { busy = true; try { val store = opportunityStoreId.trim().takeIf { it.isNotBlank() }; val r = withContext(Dispatchers.IO) { ApiClient.createOpportunity(context, opportunityType, opportunityTitle.trim(), opportunityDescription.trim(), storeId = store) }; status = if (r.ok) "تم نشر الفرصة." else "رفض الخادم إنشاء الفرصة: ${r.errorText(language)}"; if (r.ok) { opportunityTitle = ""; loadAll() } } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { status = "تعذر نشر الفرصة: ${error.message}" } finally { busy = false } } }, modifier = Modifier.fillMaxWidth()) { Text("نشر فرصة") }
                 }
                 items(opportunities.length()) { i -> val o = opportunities.optJSONObject(i) ?: JSONObject(); SimpleDataCard(o.optString("title"), o.optString("opportunity_type"), o.optString("description")) }
             }

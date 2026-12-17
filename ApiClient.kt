@@ -23,8 +23,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import kotlinx.coroutines.flow.MutableSharedFlow
 
-/** Minimal same-origin API client. Session cookie is process-memory only in this foundation. */
+/** Minimal same-origin API client. The session cookie is kept in memory and persisted in EncryptedSharedPreferences (gsq_session). */
 object ApiClient {
     data class ApiResult(val ok: Boolean, val status: Int, val body: String) { val code: Int get() = status }
 
@@ -62,7 +63,8 @@ object ApiClient {
             result
         } catch (_: Exception) { ApiResult(false, 502, "Invalid inventory movement response from server.") }
     }
-    @Volatile private var sessionCookie: String? = null
+    @Volatile internal var sessionCookie: String? = null
+        private set
     @Volatile private var currentUserIdValue: String? = null
     fun currentUserId(): String? = currentUserIdValue
 
@@ -90,20 +92,27 @@ object ApiClient {
         if (sessionRestored) return
         synchronized(sessionRestoreLock) {
             if (sessionRestored) return
-            try {
-                val prefs = context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
-                val savedCookie = prefs.getString("session_cookie", null)
-                val savedUser = prefs.getString("current_user_id", null)
-                if (sessionCookie.isNullOrBlank() && !savedCookie.isNullOrBlank()) sessionCookie = savedCookie
-                if (currentUserIdValue.isNullOrBlank() && !savedUser.isNullOrBlank()) currentUserIdValue = savedUser
-            } catch (_: Exception) { }
+            // Read through the same encrypted store persistSession writes to: the plain
+            // view of this file only holds encrypted key names, so it never finds the cookie.
+            restoreSessionFrom(sessionPrefs(context))
             sessionRestored = true
         }
     }
 
-    private fun persistSession(context: Context) {
+    internal fun restoreSessionFrom(prefs: SharedPreferences?) {
         try {
-            sessionPrefs(context)?.edit()
+            val savedCookie = prefs?.getString("session_cookie", null)
+            val savedUser = prefs?.getString("current_user_id", null)
+            if (sessionCookie.isNullOrBlank() && !savedCookie.isNullOrBlank()) sessionCookie = savedCookie
+            if (currentUserIdValue.isNullOrBlank() && !savedUser.isNullOrBlank()) currentUserIdValue = savedUser
+        } catch (_: Exception) { }
+    }
+
+    private fun persistSession(context: Context) = persistSessionTo(sessionPrefs(context))
+
+    internal fun persistSessionTo(prefs: SharedPreferences?) {
+        try {
+            prefs?.edit()
                 ?.putString("session_cookie", sessionCookie)
                 ?.putString("current_user_id", currentUserIdValue)
                 ?.apply()
@@ -111,7 +120,27 @@ object ApiClient {
     }
 
     private fun wipePersistedSession(context: Context) {
-        try { context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE).edit().clear().apply() } catch (_: Exception) { }
+        // Encrypted clear() keeps the store's keysets; the plain file is only the fallback
+        // when the encrypted store cannot be opened, so nothing stale survives either way.
+        wipeSessionIn(sessionPrefs(context) ?: context.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE))
+    }
+
+    internal fun wipeSessionIn(prefs: SharedPreferences) {
+        try { prefs.edit().clear().apply() } catch (_: Exception) { }
+    }
+
+    /**
+     * The last delivery address, kept in the same encrypted store as the session (AUDIT_REPORT #25),
+     * so it is also wiped on sign-out. If the encrypted store cannot be opened, nothing is saved.
+     */
+    fun savedCheckoutAddress(context: Context): String {
+        // The old plain-text copy is deleted, not migrated: it may belong to an earlier account on this device.
+        try { context.getSharedPreferences("gsq_checkout", Context.MODE_PRIVATE).edit().remove("address").apply() } catch (_: Exception) { }
+        return try { sessionPrefs(context)?.getString("checkout_address", null).orEmpty() } catch (_: Exception) { "" }
+    }
+
+    fun saveCheckoutAddress(context: Context, address: String) {
+        try { sessionPrefs(context)?.edit()?.putString("checkout_address", address)?.apply() } catch (_: Exception) { }
     }
 
     /** True when a saved session can be restored without asking the user to sign in again. */
@@ -123,14 +152,17 @@ object ApiClient {
     /** Turns a media download path into a full URL the image loader can use. */
     fun mediaDownloadUrl(context: Context, path: String): String =
         if (path.startsWith("https://") || path.startsWith("http://")) path else baseUrl(context) + path
-    private val realtimeClient = OkHttpClient.Builder().retryOnConnectionFailure(true).build()
+    // pingInterval keeps WebSockets alive through NAT/proxies and surfaces dead links as onFailure (AUDIT_REPORT #12).
+    private val realtimeClient = OkHttpClient.Builder().retryOnConnectionFailure(true).pingInterval(25, java.util.concurrent.TimeUnit.SECONDS).build()
 
     fun baseUrl(context: Context): String {
-        val saved = context.getSharedPreferences("gsq_settings", Context.MODE_PRIVATE).getString("api_base_url", null)
+        // Release builds always use the URL fixed at build time; the override is a debug tool only.
+        val saved = if (BuildConfig.DEBUG) context.getSharedPreferences("gsq_settings", Context.MODE_PRIVATE).getString("api_base_url", null) else null
         return (saved ?: BuildConfig.API_BASE_URL).trim().trimEnd('/')
     }
 
     fun saveBaseUrl(context: Context, value: String): Boolean {
+        if (!BuildConfig.DEBUG) return false
         val candidate = value.trim().trimEnd('/')
         // Allow http:// only for local development (emulator / same network)
         // Production traffic must use TLS. Cleartext is restricted to loopback and
@@ -206,7 +238,8 @@ object ApiClient {
     fun clearCart(context: Context): ApiResult = request(context, "DELETE", "/api/v1/marketplace/cart/items", "{}")
     fun addToCart(context: Context, productId: String, currency: String, quantity: Int = 1): ApiResult = request(context, "POST", "/api/v1/marketplace/cart/items", JSONObject().put("product_id", productId).put("currency", currency.uppercase()).put("quantity", quantity).toString())
     fun checkout(context: Context, address: JSONObject, note: String = "", couponCode: String = "", shippingQuoteId: String? = null, idempotencyKey: String = java.util.UUID.randomUUID().toString()): ApiResult {
-        val payload = JSONObject().put("address", address).put("note", note).put("shipping_minor", 0).put("idempotency_key", idempotencyKey)
+        // No shipping_minor: shipping is priced by the server, never by the client (AUDIT_REPORT #21).
+        val payload = JSONObject().put("address", address).put("note", note).put("idempotency_key", idempotencyKey)
         if (couponCode.isNotBlank()) payload.put("coupon_code", couponCode.trim().uppercase())
         if (!shippingQuoteId.isNullOrBlank()) payload.put("shipping_quote_id", shippingQuoteId)
         return request(context, "POST", "/api/v1/marketplace/checkout", payload.toString())
@@ -359,6 +392,14 @@ object ApiClient {
     fun saveSearch(context: Context, query: String, locale: String): ApiResult = request(context, "POST", "/api/v1/marketplace/search/history", JSONObject().put("query", query).put("locale", locale).toString())
 
     /** Chunked upload. Pass the returned upload_id back after a network interruption to resume. */
+    /** Reads up to [wanted] bytes. Null = the stream was already at its end; a shorter array only at the end. */
+    internal fun readChunk(stream: InputStream, wanted: Int): ByteArray? {
+        val chunk = ByteArray(wanted)
+        var offset = 0
+        while (offset < wanted) { val count = stream.read(chunk, offset, wanted - offset); if (count < 0) break; offset += count }
+        return when (offset) { 0 -> null; wanted -> chunk; else -> chunk.copyOf(offset) }
+    }
+
     fun uploadMediaResumable(context: Context, uri: Uri, purpose: String, resumeUploadId: String? = null, declaredMime: String? = null, appealToken: String? = null): ApiResult {
         val root = baseUrl(context)
         val cookie = sessionCookie
@@ -413,14 +454,15 @@ object ApiClient {
             input.use { stream ->
                 var skip = index.toLong() * chunkSize
                 while (skip > 0) { val count = stream.skip(skip); if (count <= 0) { if (stream.read() < 0) break else skip-- } else skip -= count }
-                while (index < expectedChunks) {
+                // Unknown length (size = -1): read until the stream ends; the last chunk may be shorter (AUDIT_REPORT #22).
+                val unknownSize = size < 0L
+                while (unknownSize || index < expectedChunks) {
                     val remaining = if (size > 0L) (size - index.toLong() * chunkSize).toInt().coerceAtLeast(0) else chunkSize
                     val wanted = minOf(chunkSize, remaining)
                     if (wanted <= 0) break
-                    val chunk = ByteArray(wanted)
-                    var offset = 0
-                    while (offset < wanted) { val count = stream.read(chunk, offset, wanted - offset); if (count < 0) break; offset += count }
-                    if (offset != wanted) return ApiResult(false, 400, JSONObject().put("upload_id", uploadId).put("next_chunk_index", index).put("error", "Selected file changed or ended early").toString())
+                    val chunk = readChunk(stream, wanted)
+                    if (chunk == null && unknownSize) break
+                    if (chunk == null || (chunk.size != wanted && !unknownSize)) return ApiResult(false, 400, JSONObject().put("upload_id", uploadId).put("next_chunk_index", index).put("error", "Selected file changed or ended early").toString())
                     val requestBuilder = Request.Builder().url("$root/api/v1/marketplace/media/uploads/$uploadId/chunks/$index")
                     uploadHeaders.forEach { (key, value) -> requestBuilder.header(key, value) }
                     val request = requestBuilder.put(chunk.toRequestBody("application/octet-stream".toMediaTypeOrNull())).build()
@@ -444,6 +486,7 @@ object ApiClient {
                     }
                     if (chunkStatus !in 200..299) return ApiResult(false, chunkStatus, JSONObject().put("upload_id", uploadId).put("next_chunk_index", index).put("error", chunkBody).toString())
                     index++
+                    if (unknownSize && chunk.size < wanted) break
                 }
             }
             val completed = request(context, "POST", "/api/v1/marketplace/media/uploads/$uploadId/complete", "{}", extraHeaders = uploadHeaders)
@@ -752,6 +795,34 @@ object ApiClient {
         return result
     }
 
+    /**
+     * Builds the Cookie header from every Set-Cookie line, like a browser would. getHeaderField()
+     * returned only one line, so with two cookies (e.g. CSRF + session) the wrong one could be kept.
+     * Cookies being deleted (empty value) are dropped; the last value wins for a repeated name.
+     */
+    internal fun cookieHeaderFrom(setCookieLines: List<String>): String? {
+        val cookies = LinkedHashMap<String, String>()
+        for (line in setCookieLines) {
+            val pair = line.substringBefore(';').trim()
+            val name = pair.substringBefore('=', "").trim()
+            if (name.isEmpty()) continue
+            if (pair.substringAfter('=').isEmpty()) cookies.remove(name) else cookies[name] = pair
+        }
+        return cookies.values.joinToString("; ").ifEmpty { null }
+    }
+
+    /** Fires when the server rejects the saved session (HTTP 401); the UI sends the person to LOGIN. */
+    val sessionExpired = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /**
+     * In-app account deletion (Google Play requirement, AUDIT_REPORT #6). The UI is ready; the server is not.
+     * TODO(server): the backend has no account-deletion endpoint yet. When it exists (with re-authentication
+     *  and whatever grace period the owner decides), call it here with request(...) and return its result.
+     *  The settings screen already wipes the local session and returns to sign-in on success.
+     */
+    fun deleteAccount(@Suppress("UNUSED_PARAMETER") context: Context): ApiResult =
+        ApiResult(false, 501, "Account deletion is not available on the server yet.")
+
     /** Wipes the in-memory session even when the server could not be reached. */
     fun clearLocalSession(context: Context? = null) {
         sessionCookie = null
@@ -790,6 +861,7 @@ object ApiClient {
         restoreSession(context)
         val root = baseUrl(context)
         if (root.isBlank()) return ApiResult(false, 0, "Set the GLOBAL SOUQ API base URL first.")
+        val sentCookie = if (extraHeaders.containsKey("X-GSQ-Appeal-Token")) null else sessionCookie
         return try {
             val connection = (URL(root + path).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
@@ -798,7 +870,7 @@ object ApiClient {
                 readTimeout = 15000
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "GLOBAL-SOUQ-Android")
-                if (!extraHeaders.containsKey("X-GSQ-Appeal-Token")) sessionCookie?.let { setRequestProperty("Cookie", it) }
+                sentCookie?.let { setRequestProperty("Cookie", it) }
                 extraHeaders.forEach { (key, value) -> setRequestProperty(key, value) }
                 if (body != null) {
                     doOutput = true
@@ -807,14 +879,21 @@ object ApiClient {
                 }
             }
             if (captureCookie) {
-                val setCookie = connection.getHeaderField("Set-Cookie")
-                if (!setCookie.isNullOrBlank()) sessionCookie = setCookie.substringBefore(';')
-                persistSession(context)
+                val setCookies = connection.headerFields.entries.filter { it.key.equals("Set-Cookie", ignoreCase = true) }.flatMap { it.value }
+                cookieHeaderFrom(setCookies)?.let { sessionCookie = it }
             }
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (captureCookie && status in 200..299) try { currentUserIdValue = JSONObject(response).optString("user_id").takeIf { it.isNotBlank() } } catch (_: Exception) { }
+            // Persist after the user id is parsed, so the saved session holds the new user, not the previous one.
+            if (captureCookie) persistSession(context)
+            // Only a 401 for the cookie still in use ends the session: a login with a wrong password,
+            // an anonymous call, or a late reply to an older session must not sign the person out.
+            if (status == 401 && !captureCookie && sentCookie != null && sentCookie == sessionCookie) {
+                clearLocalSession(context)
+                sessionExpired.tryEmit(Unit)
+            }
             connection.disconnect()
             ApiResult(status in 200..299, status, response)
         } catch (error: Exception) {

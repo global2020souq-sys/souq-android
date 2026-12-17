@@ -67,7 +67,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
             busy = true
             val result = withContext(Dispatchers.IO) { ApiClient.merchantStaff(context, storeId) }
             staff = if (result.ok) try { JSONObject(result.body) } catch (_: Exception) { JSONObject() } else JSONObject()
-            message = if (result.ok) "تم تحديث قائمة الموظفين." else "تعذر تحميل الموظفين: ${result.body}"
+            message = if (result.ok) "تم تحديث قائمة الموظفين." else "تعذر تحميل الموظفين: ${result.errorText("ar")}"
             busy = false
         }
     }
@@ -76,7 +76,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
             busy = true
             val result = withContext(Dispatchers.IO) { ApiClient.merchantOrders(context) }
             orders = if (result.ok) try { JSONArray(result.body) } catch (_: Exception) { JSONArray() } else JSONArray()
-            message = if (result.ok) "تم تحديث الطلبات." else "تعذر تحميل الطلبات: ${result.body}"
+            message = if (result.ok) "تم تحديث الطلبات." else "تعذر تحميل الطلبات: ${result.errorText("ar")}"
             busy = false
         }
     }
@@ -108,7 +108,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                         scope.launch {
                             busy = true
                             val result = withContext(Dispatchers.IO) { ApiClient.submitMerchantBusinessApplication(context, legalName, registration, taxNumber, countryId, applicationStoreName, applicationStoreType, contactPhone, applicantNote) }
-                            message = if (result.ok) "تم إرسال طلب الحساب التجاري بنجاح. رقم الطلب: ${JSONObject(result.body).optString("id")}" else "تعذر تقديم الطلب: ${result.body}"
+                            message = if (result.ok) "تم إرسال طلب الحساب التجاري بنجاح. رقم الطلب: ${JSONObject(result.body).optString("id")}" else "تعذر تقديم الطلب: ${result.errorText("ar")}"
                             busy = false
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "جارٍ الإرسال…" else "إرسال طلب الحساب التجاري") }
@@ -124,7 +124,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                         scope.launch {
                             busy = true
                             val result = withContext(Dispatchers.IO) { ApiClient.createMerchantStoreValidated(context, newStoreName, newStoreSlug, newStoreType, newStoreCountryId) }
-                            message = if (result.ok) "تم إنشاء المتجر. حدّث قائمة المتاجر لإظهاره." else "تعذر إنشاء المتجر: ${result.body}"
+                            message = if (result.ok) "تم إنشاء المتجر. حدّث قائمة المتاجر لإظهاره." else "تعذر إنشاء المتجر: ${result.errorText("ar")}"
                             busy = false
                             if (result.ok) onStoresChanged()
                         }
@@ -160,7 +160,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                             scope.launch {
                                 busy = true
                                 val result = withContext(Dispatchers.IO) { ApiClient.inviteMerchantStaff(context, storeId, staffEmail, staffPhone, staffRole) }
-                                message = if (result.ok) "تم إنشاء الدعوة. أرسل الرمز التالي للموظف: ${JSONObject(result.body).optString("invitation_token")} — صالح لمدة 7 أيام." else "تعذر إنشاء الدعوة: ${result.body}"
+                                message = if (result.ok) "تم إنشاء الدعوة. أرسل الرمز التالي للموظف: ${JSONObject(result.body).optString("invitation_token")} — صالح لمدة 7 أيام." else "تعذر إنشاء الدعوة: ${result.errorText("ar")}"
                                 staffEmail = ""; staffPhone = ""
                                 busy = false
                                 loadStaff()
@@ -173,7 +173,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                             scope.launch {
                                 busy = true
                                 val result = withContext(Dispatchers.IO) { ApiClient.acceptMerchantStaffInvite(context, acceptToken) }
-                                message = if (result.ok) "تم قبول الدعوة وربط الحساب بالمتجر." else "تعذر قبول الدعوة: ${result.body}"
+                                message = if (result.ok) "تم قبول الدعوة وربط الحساب بالمتجر." else "تعذر قبول الدعوة: ${result.errorText("ar")}"
                                 if (result.ok) acceptToken = ""
                                 busy = false
                                 loadStaff()
@@ -195,7 +195,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                                     Text("${staffRoleLabel(member.optString("role"))} • ${member.optString("email").takeIf { it != "null" } ?: member.optString("phone")}", style = MaterialTheme.typography.bodySmall)
                                 }
                                 if (member.optString("role") != "owner") TextButton(enabled = !busy, onClick = {
-                                    scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.revokeMerchantStaff(context, storeId, member.optString("user_id"), false) }; message = if (r.ok) "تمت إزالة العضو." else "تعذرت إزالة العضو: ${r.body}"; busy = false; loadStaff() }
+                                    scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.revokeMerchantStaff(context, storeId, member.optString("user_id"), false) }; message = if (r.ok) "تمت إزالة العضو." else "تعذرت إزالة العضو: ${r.errorText("ar")}"; busy = false; loadStaff() }
                                 }) { Text("إزالة") }
                             }
                         }
@@ -207,7 +207,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                                     Text("${staffRoleLabel(invite.optString("role"))} • ${invite.optString("status")}", style = MaterialTheme.typography.bodySmall)
                                 }
                                 if (invite.optString("status") == "pending") TextButton(enabled = !busy, onClick = {
-                                    scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.revokeMerchantStaff(context, storeId, invite.optString("invitation_id"), true) }; message = if (r.ok) "تم إلغاء الدعوة." else "تعذر إلغاء الدعوة: ${r.body}"; busy = false; loadStaff() }
+                                    scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.revokeMerchantStaff(context, storeId, invite.optString("invitation_id"), true) }; message = if (r.ok) "تم إلغاء الدعوة." else "تعذر إلغاء الدعوة: ${r.errorText("ar")}"; busy = false; loadStaff() }
                                 }) { Text("إلغاء") }
                             }
                         }
@@ -234,7 +234,7 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                                     Text("${line.optString("title")} × ${line.optInt("quantity")}", style = MaterialTheme.typography.bodySmall)
                                 }
                                 if (order.optString("status") == "paid") OutlinedButton(enabled = !busy, onClick = {
-                                    scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantOrderStatus(context, order.optString("order_id"), "processing") }; message = if (r.ok) "تم نقل الطلب إلى قيد التجهيز." else "تعذر تحديث الطلب: ${r.body}"; busy = false; loadOrders() }
+                                    scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantOrderStatus(context, order.optString("order_id"), "processing") }; message = if (r.ok) "تم نقل الطلب إلى قيد التجهيز." else "تعذر تحديث الطلب: ${r.errorText("ar")}"; busy = false; loadOrders() }
                                 }) { Text("بدء تجهيز الطلب") }
                                 if (order.optString("status") in setOf("paid", "processing", "shipped")) {
                                     OutlinedTextField(carrier, { carrier = it }, Modifier.fillMaxWidth(), label = { Text("شركة الشحن") }, singleLine = true)
@@ -242,16 +242,16 @@ fun MerchantOperationsPanel(storeId: String, stores: JSONArray, onStoresChanged:
                                     OutlinedTextField(trackingUrl, { trackingUrl = it }, Modifier.fillMaxWidth(), label = { Text("رابط التتبع HTTPS") }, singleLine = true)
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         OutlinedButton(enabled = !busy && trackingUrl.startsWith("https://"), onClick = {
-                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "label_created") }; message = if (r.ok) { labelCreatedOrderIds = labelCreatedOrderIds + order.optString("order_id"); "تم إنشاء بوليصة الشحن." } else "تعذر إنشاء البوليصة: ${r.body}"; busy = false; loadOrders() }
+                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "label_created") }; message = if (r.ok) { labelCreatedOrderIds = labelCreatedOrderIds + order.optString("order_id"); "تم إنشاء بوليصة الشحن." } else "تعذر إنشاء البوليصة: ${r.errorText("ar")}"; busy = false; loadOrders() }
                                         }) { Text("إنشاء بوليصة") }
                                         OutlinedButton(enabled = !busy && (order.optString("order_id") in labelCreatedOrderIds || order.optString("status") == "shipped"), onClick = {
-                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "picked_up") }; message = if (r.ok) "تم تحديث الشحنة إلى مستلمة من الناقل." else "تعذر تحديث الشحنة: ${r.body}"; busy = false; loadOrders() }
+                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "picked_up") }; message = if (r.ok) "تم تحديث الشحنة إلى مستلمة من الناقل." else "تعذر تحديث الشحنة: ${r.errorText("ar")}"; busy = false; loadOrders() }
                                         }) { Text("استلام الناقل") }
                                         OutlinedButton(enabled = !busy && order.optString("status") == "shipped", onClick = {
-                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "in_transit") }; message = if (r.ok) "تم تحديث الشحنة إلى قيد النقل." else "تعذر تحديث الشحنة: ${r.body}"; busy = false; loadOrders() }
+                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "in_transit") }; message = if (r.ok) "تم تحديث الشحنة إلى قيد النقل." else "تعذر تحديث الشحنة: ${r.errorText("ar")}"; busy = false; loadOrders() }
                                         }) { Text("قيد النقل") }
                                         OutlinedButton(enabled = !busy && order.optString("status") == "shipped", onClick = {
-                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "delivered") }; message = if (r.ok) "تم تأكيد تسليم الطلب." else "تعذر تأكيد التسليم: ${r.body}"; busy = false; loadOrders() }
+                                            scope.launch { busy = true; val r = withContext(Dispatchers.IO) { ApiClient.updateMerchantShipment(context, order.optString("order_id"), carrier, trackingNumber, trackingUrl, "delivered") }; message = if (r.ok) "تم تأكيد تسليم الطلب." else "تعذر تأكيد التسليم: ${r.errorText("ar")}"; busy = false; loadOrders() }
                                         }) { Text("تم التسليم") }
                                     }
                                 }
