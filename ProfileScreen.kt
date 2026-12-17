@@ -81,7 +81,6 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
     var avatarMediaId by remember { mutableStateOf("") }
     var avatarPreviewUrl by remember { mutableStateOf<String?>(null) }
     var profilePostCount by remember { mutableStateOf("0") }
-    var profileReelCount by remember { mutableStateOf("0") }
     var profileFollowerCount by remember { mutableStateOf("0") }
     var profileFollowingCount by remember { mutableStateOf("0") }
     var profileUserId by remember { mutableStateOf("") }
@@ -102,7 +101,6 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
     var accountReportReason by remember { mutableStateOf("spam") }
     var accountReportDescription by remember { mutableStateOf("") }
     var accountReportStatus by remember { mutableStateOf("") }
-    var profileTab by remember { mutableStateOf(0) }
     var loading by remember { mutableStateOf(false) }
     var countries by remember { mutableStateOf(listOf<Pair<String,String>>()) }
     var cities by remember { mutableStateOf(listOf<Pair<String,String>>()) }
@@ -147,7 +145,6 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
                     val stats = JSONObject(publicStats.body)
                     ownPublicSnapshot = stats
                     profilePostCount = stats.optInt("posts_count").toString()
-                    profileReelCount = stats.optInt("reels_count").toString()
                     profileFollowerCount = stats.optInt("followers_count").toString()
                     profileFollowingCount = stats.optInt("following_count").toString()
                 } catch (_: Exception) { }
@@ -173,11 +170,11 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(84.dp).clickable(enabled = !loading) { avatarPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
-                        Box(Modifier.fillMaxSize().background(Brush.sweepGradient(listOf(SouqPalette.Copper, SouqPalette.PetrolSoft, Color(0xFFB07D1F), SouqPalette.Copper)), CircleShape))
+                        Box(Modifier.fillMaxSize().background(Brush.sweepGradient(listOf(SouqPalette.Copper, SouqPalette.PetrolSoft, Color(0xFF6D28D9), SouqPalette.Copper)), CircleShape))
                         Box(Modifier.fillMaxSize().padding(3.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
                         if (avatarPreviewUrl != null) AsyncImage(model=avatarPreviewUrl,contentDescription="صورة الملف الشخصي",modifier=Modifier.fillMaxSize().padding(5.dp).clip(CircleShape),contentScale=ContentScale.Crop)
                         else Box(Modifier.fillMaxSize().padding(5.dp).clip(CircleShape).background(SouqPalette.Petrol.copy(alpha = 0.10f)),contentAlignment=Alignment.Center) { Icon(Icons.Default.Person, null, modifier=Modifier.size(34.dp), tint=SouqPalette.PetrolSoft) }
-                        Box(Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape), contentAlignment=Alignment.Center) { Icon(Icons.Default.AddAPhoto, null, modifier=Modifier.size(13.dp), tint=Color(0xFF071D18)) }
+                        Box(Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape), contentAlignment=Alignment.Center) { Icon(Icons.Default.AddAPhoto, null, modifier=Modifier.size(13.dp), tint=Color(0xFF160D33)) }
                     }
                     Spacer(Modifier.width(12.dp))
                     Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
@@ -226,56 +223,20 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
                 socialLinks.forEach { (label, url) -> AssistChip(onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { status = "تعذر فتح الرابط الاجتماعي." } }, label = { Text(label) }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) }) }
             }
         }
-        // Instagram-style content tabs, in the app's own identity: Posts and Reels with live counts.
-        // Instagram-style icon tabs: grid for posts, reels icon for Reels, full-width underline.
-        item {
-            Column {
-                Row(Modifier.fillMaxWidth()) {
-                    listOf(Icons.Default.GridOn to 0, SouqIcons.Reels to 1).forEach { (tabIcon, tabIndex) ->
-                        Box(Modifier.weight(1f).clickable { profileTab = tabIndex }.padding(vertical = 11.dp), contentAlignment = Alignment.Center) {
-                            Icon(tabIcon, null, tint = if (profileTab == tabIndex) SouqPalette.Petrol else SouqPalette.Muted, modifier = Modifier.size(22.dp))
-                        }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().height(2.dp)) {
-                    Box(Modifier.weight(1f).background(if (profileTab == 0) SouqPalette.Petrol else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)))
-                    Box(Modifier.weight(1f).background(if (profileTab == 1) SouqPalette.Petrol else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)))
-                }
-            }
-        }
         ownPublicSnapshot?.let { snapshot ->
             val ownPosts = snapshot.optJSONArray("posts") ?: JSONArray()
-            val ownReels = snapshot.optJSONArray("reels") ?: JSONArray()
-            if (profileTab == 0) {
-                if (ownPosts.length() == 0) item {
-                    ProfileGridEmpty(
-                        uiText(language,"لا منشورات بعد","No posts yet","هێشتا بابەت نییە"),
-                        uiText(language,"شارك أول منشور ليظهر هنا في شبكة ملفك الشخصي.","Share your first post and it will appear in your profile grid.","یەکەم بابەتت بڵاو بکەوە بۆ ئەوەی لێرە دەربکەوێت."),
-                        uiText(language,"إنشاء منشور","Create post","بابەتێک دروست بکە"),
-                        Icons.Default.CameraAlt
-                    ) { onNavigate(Screen.SOCIAL) }
-                } else (0 until ownPosts.length()).chunked(3).forEach { rowIndexes ->
-                    item(key = "own_posts_${rowIndexes.first()}") {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            rowIndexes.forEach { index -> ProfilePostCell(ownPosts.optJSONObject(index) ?: JSONObject(), Modifier.weight(1f)) { onNavigate(Screen.SOCIAL) } }
-                            repeat(3 - rowIndexes.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                }
-            } else {
-                if (ownReels.length() == 0) item {
-                    ProfileGridEmpty(
-                        uiText(language,"لا مقاطع Reels بعد","No Reels yet","هێشتا ڤیدیۆ نییە"),
-                        uiText(language,"انشر أول مقطع ليظهر هنا في شبكة Reels.","Publish your first Reel and it will appear in your Reels grid.","یەکەم ڤیدیۆت بڵاو بکەوە بۆ ئەوەی لێرە دەربکەوێت."),
-                        uiText(language,"إنشاء Reel","Create Reel","ڤیدیۆیەک دروست بکە"),
-                        SouqIcons.Reels
-                    ) { onNavigate(Screen.REELS) }
-                } else (0 until ownReels.length()).chunked(3).forEach { rowIndexes ->
-                    item(key = "own_reels_${rowIndexes.first()}") {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            rowIndexes.forEach { index -> ProfileReelCell(ownReels.optJSONObject(index) ?: JSONObject(), Modifier.weight(1f)) { onNavigate(Screen.REELS) } }
-                            repeat(3 - rowIndexes.size) { Spacer(Modifier.weight(1f)) }
-                        }
+            if (ownPosts.length() == 0) item {
+                ProfileGridEmpty(
+                    uiText(language,"لا منشورات بعد","No posts yet","هێشتا بابەت نییە"),
+                    uiText(language,"شارك أول منشور ليظهر هنا في شبكة ملفك الشخصي.","Share your first post and it will appear in your profile grid.","یەکەم بابەتت بڵاو بکەوە بۆ ئەوەی لێرە دەربکەوێت."),
+                    uiText(language,"إنشاء منشور","Create post","بابەتێک دروست بکە"),
+                    Icons.Default.CameraAlt
+                ) { onNavigate(Screen.SOCIAL) }
+            } else (0 until ownPosts.length()).chunked(3).forEach { rowIndexes ->
+                item(key = "own_posts_${rowIndexes.first()}") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowIndexes.forEach { index -> ProfilePostCell(ownPosts.optJSONObject(index) ?: JSONObject(), Modifier.weight(1f)) { onNavigate(Screen.SOCIAL) } }
+                        repeat(3 - rowIndexes.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -411,9 +372,9 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
             else {
                 val links=JSONObject(); linkValues.filter { it.second.isNotBlank() }.forEach { (k,v) -> links.put(k,JSONObject().put("url",v.trim())) }
                 val payload=JSONObject().put("username",username.trim()).put("display_name",if(displayName.isBlank()) JSONObject.NULL else displayName.trim()).put("bio",bio.trim()).put("birth_date",if(birthDate.isBlank()) JSONObject.NULL else birthDate).put("preferred_language",language).put("country_id",if(countryId.isBlank()) JSONObject.NULL else countryId).put("city_id",if(cityId.isBlank()) JSONObject.NULL else cityId).put("avatar_media_id",if(avatarMediaId.isBlank()) JSONObject.NULL else avatarMediaId).put("links",links)
-                scope.launch { loading=true; try { val r=withContext(Dispatchers.IO){ApiClient.updateProfile(context,payload)}; if(r.ok) { publicLookupUsername=username.trim(); val refreshed=withContext(Dispatchers.IO){ApiClient.publicProfile(context,username.trim())}; if(refreshed.ok) try { val snapshot=JSONObject(refreshed.body); ownPublicSnapshot=snapshot; profilePostCount=snapshot.optInt("posts_count").toString(); profileReelCount=snapshot.optInt("reels_count").toString(); profileFollowerCount=snapshot.optInt("followers_count").toString(); profileFollowingCount=snapshot.optInt("following_count").toString() } catch (_:Exception) { }; status="تم حفظ الملف الشخصي وتحديث معاينة المنشورات والمتابعين." } else status="فشل الحفظ (${r.status}). تحقق من البيانات وحاول مجدداً." } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_:Exception) { status="تعذر الاتصال بالخادم لحفظ الملف الشخصي." } finally { loading=false } }
+                scope.launch { loading=true; try { val r=withContext(Dispatchers.IO){ApiClient.updateProfile(context,payload)}; if(r.ok) { publicLookupUsername=username.trim(); val refreshed=withContext(Dispatchers.IO){ApiClient.publicProfile(context,username.trim())}; if(refreshed.ok) try { val snapshot=JSONObject(refreshed.body); ownPublicSnapshot=snapshot; profilePostCount=snapshot.optInt("posts_count").toString(); profileFollowerCount=snapshot.optInt("followers_count").toString(); profileFollowingCount=snapshot.optInt("following_count").toString() } catch (_:Exception) { }; status="تم حفظ الملف الشخصي وتحديث معاينة المنشورات والمتابعين." } else status="فشل الحفظ (${r.status}). تحقق من البيانات وحاول مجدداً." } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_:Exception) { status="تعذر الاتصال بالخادم لحفظ الملف الشخصي." } finally { loading=false } }
             }
-        },modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.buttonColors(containerColor=SouqPalette.Copper,contentColor=Color(0xFF071D18))) { Icon(Icons.Default.SaveAs,null); Spacer(Modifier.width(8.dp)); Text(if(loading) uiText(language,"جارٍ الحفظ…","Saving…","پاشەکەوت دەکرێت…") else uiText(language,"حفظ التعديلات","Save changes","گۆڕانکارییەکان پاشەکەوت بکە"),fontWeight=FontWeight.Bold) } }
+        },modifier=Modifier.fillMaxWidth().height(52.dp),shape=RoundedCornerShape(16.dp),colors=ButtonDefaults.buttonColors(containerColor=SouqPalette.Copper,contentColor=Color(0xFF160D33))) { Icon(Icons.Default.SaveAs,null); Spacer(Modifier.width(8.dp)); Text(if(loading) uiText(language,"جارٍ الحفظ…","Saving…","پاشەکەوت دەکرێت…") else uiText(language,"حفظ التعديلات","Save changes","گۆڕانکارییەکان پاشەکەوت بکە"),fontWeight=FontWeight.Bold) } }
         item { SouqSectionBar(title=uiText(language,"عرض صفحة عامة","Preview a public profile","پیشاندانی پرۆفایلی گشتی"), subtitle=uiText(language,"اكتب اسم مستخدم لعرض صفحته كما يراها الزوار.","Type a username to see their page as visitors do.","ناوی بەکارهێنەرێک بنووسە بۆ بینینی پەڕەکەی.")) }
         item { OutlinedTextField(publicLookupUsername,{publicLookupUsername=it},label={Text(uiText(language,"اسم المستخدم للحساب","Profile username","ناوی بەکارهێنەری پرۆفایل"))},modifier=Modifier.fillMaxWidth()) }
         item { Button(enabled=!loading && publicLookupUsername.isNotBlank(),onClick={ scope.launch { loading=true; val r=withContext(Dispatchers.IO){ApiClient.publicProfile(context,publicLookupUsername.trim())}; loading=false; if(r.ok) try { publicProfile=JSONObject(r.body); publicStatus="تم تحميل الصفحة العامة."; val avatarPath=publicProfile?.optString("avatar_download_url").orEmpty(); val fallbackAvatar=publicProfile?.optString("avatar_url").orEmpty(); if(avatarPath.isNotBlank()) publicProfile?.put("_avatar_url",if(avatarPath.startsWith("https://") || avatarPath.startsWith("http://")) avatarPath else ApiClient.baseUrl(context)+avatarPath) else if(fallbackAvatar.startsWith("https://")) publicProfile?.put("_avatar_url",fallbackAvatar) } catch (_:Exception) { publicStatus="تعذر قراءة بيانات الصفحة العامة." } else { publicProfile=null; publicStatus="الصفحة غير متاحة أو الحساب خاص." } } },modifier=Modifier.fillMaxWidth()) { Text(uiText(language,"عرض الصفحة العامة","View public profile","پرۆفایلی گشتی ببینە")) } }
@@ -429,7 +390,6 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
                         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
                             ProfileStat(uiText(language,"منشورات","Posts","بابەتەکان"),p.optInt("posts_count").toString())
                             ProfileStat(uiText(language,"متابعون","Followers","شوێنکەوتووان"),p.optInt("followers_count").toString())
-                            ProfileStat("Reels",p.optInt("reels_count").toString())
                         }
                     }
                 }
@@ -474,43 +434,6 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
                 }
             }
             item { Text("المنشورات العامة",fontWeight=FontWeight.Bold); val posts=p.optJSONArray("posts") ?: JSONArray(); if(posts.length()==0) Text("لا توجد منشورات عامة.") else (0 until posts.length()).forEach { i -> val post=posts.optJSONObject(i) ?: JSONObject(); Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) { Text(souqCleanText(post.optString("body"))); val media=post.optJSONArray("media") ?: JSONArray(); (0 until media.length()).forEach { mediaIndex -> SocialMediaImage(media.optString(mediaIndex)) } } } }
-            item {
-                val profileReels = p.optJSONArray("reels") ?: JSONArray()
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Reels", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Text("${profileReels.length()} مقطع", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (profileReels.length() == 0) {
-                    Text("لا توجد مقاطع Reels متاحة للعرض.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        for (start in 0 until profileReels.length() step 3) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                for (column in 0..2) {
-                                    val index = start + column
-                                    if (index < profileReels.length()) {
-                                        val reel = profileReels.optJSONObject(index) ?: JSONObject()
-                                        val thumbnail = reel.optString("thumbnail_url").takeIf { it.isNotBlank() && it != "null" }
-                                            ?: reel.optString("video_url")
-                                        Box(Modifier.weight(1f).aspectRatio(0.72f).background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))) {
-                                            if (thumbnail.isNotBlank()) AsyncImage(
-                                                model = ApiClient.resolveReelMediaUrl(context, thumbnail),
-                                                contentDescription = "معاينة Reels",
-                                                modifier = Modifier.fillMaxSize(),
-                                                contentScale = ContentScale.Crop
-                                            )
-                                            Box(Modifier.align(Alignment.BottomStart).padding(6.dp).background(Color.Black.copy(alpha = .58f), RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 3.dp)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp)); Text(reel.optLong("view_count").toString(), color = Color.White, style = MaterialTheme.typography.labelSmall) }
-                                            }
-                                        }
-                                    } else Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
         item { Text(publicStatus,style=MaterialTheme.typography.bodySmall) }
         item { Text(status,style=MaterialTheme.typography.bodySmall) }
     }
@@ -535,7 +458,7 @@ internal fun ProfileGridEmpty(title: String, subtitle: String, actionLabel: Stri
             }
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-            Button(onClick = onAction, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = SouqPalette.Copper, contentColor = Color(0xFF071D18))) {
+            Button(onClick = onAction, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = SouqPalette.Copper, contentColor = Color(0xFF160D33))) {
                 Text(actionLabel, fontWeight = FontWeight.Bold)
             }
         }
@@ -584,23 +507,3 @@ internal fun ProfilePostCell(post: JSONObject, modifier: Modifier = Modifier, on
     }
 }
 
-@Composable
-internal fun ProfileReelCell(reel: JSONObject, modifier: Modifier = Modifier, onClick: () -> Unit = {}) {
-    val thumbnail = reel.optString("thumbnail_url")
-    Box(modifier.aspectRatio(1f).clip(RoundedCornerShape(14.dp)).clickable { onClick() }) {
-        Box(Modifier.fillMaxSize().background(SouqPalette.PetrolDeep))
-        if (thumbnail.startsWith("https://")) AsyncImage(model = thumbnail, contentDescription = "Reel", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(SouqPalette.Petrol, SouqPalette.PetrolSoft))), contentAlignment = Alignment.Center) {
-            Icon(SouqIcons.Reels, null, tint = SouqPalette.Copper, modifier = Modifier.size(28.dp))
-        }
-        Box(Modifier.matchParentSize(), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.PlayArrow, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(30.dp))
-        }
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC071D18)))).padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                Icon(Icons.Default.Visibility, null, Modifier.size(13.dp), tint = Color.White)
-                Text("${reel.optInt("view_count")}", color = Color.White, style = MaterialTheme.typography.labelSmall)
-            }
-        }
-    }
-}

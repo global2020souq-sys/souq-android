@@ -54,7 +54,6 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
     var trending by remember { mutableStateOf(JSONArray()) }
     var fresh by remember { mutableStateOf(JSONArray()) }
     var featuredStores by remember { mutableStateOf(JSONArray()) }
-    var reelItems by remember { mutableStateOf(JSONArray()) }
     var categoryNames by remember { mutableStateOf(listOf<String>()) }
     var activeCategory by remember { mutableStateOf("") }
     var categoryProducts by remember { mutableStateOf(JSONArray()) }
@@ -112,8 +111,6 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
             fresh = homeProductsOf(freshResult.body)
             if (featuredStores.length() == 0) featuredStores = runCatching { JSONObject(freshResult.body).optJSONArray("stores") ?: JSONArray() }.getOrDefault(JSONArray())
         }
-        val reelsResult = withContext(Dispatchers.IO) { ApiClient.reels(context) }
-        if (reelsResult.ok) reelItems = homeReelsOf(reelsResult.body)
         homeLoading = false
         if (!trendingResult.ok && !freshResult.ok) {
             homeError = uiText(
@@ -218,7 +215,6 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
                     SouqQuickAction(uiText(language, "السلة", "Cart", "سەبەتە"), SouqIcons.Bag, { onNavigate(Screen.CART) }, Modifier.weight(1f))
                     SouqQuickAction(uiText(language, "طلباتي", "Orders", "داواکاری"), Icons.Default.ReceiptLong, { onNavigate(Screen.ORDERS) }, Modifier.weight(1f))
                     SouqQuickAction(uiText(language, "المحادثات", "Chats", "گفتوگۆ"), SouqIcons.Chat, { onNavigate(Screen.CHATS) }, Modifier.weight(1f))
-                    SouqQuickAction(uiText(language, "ريلز", "Reels", "ڕیلز"), SouqIcons.Reels, { onNavigate(Screen.REELS) }, Modifier.weight(1f))
                     SouqQuickAction(uiText(language, "المتاجر", "Stores", "فرۆشگا"), SouqIcons.Store, { onNavigate(Screen.STORES) }, Modifier.weight(1f))
                 }
             }
@@ -282,14 +278,14 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
                                 modifier = Modifier.width(76.dp).clickable { onNavigate(Screen.STORES) }
                             ) {
                                 Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
-                                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(SouqPalette.Copper, Color(0xFFB07D1F))), CircleShape))
+                                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(SouqPalette.Copper, Color(0xFF6D28D9))), CircleShape))
                                     Box(Modifier.fillMaxSize().padding(3.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
                                     Box(Modifier.fillMaxSize().padding(4.dp).clip(CircleShape).background(SouqPalette.Petrol.copy(alpha = 0.10f)), contentAlignment = Alignment.Center) {
                                         if (logoUrl != null) AsyncImage(model = ApiClient.mediaDownloadUrl(context, logoUrl), contentDescription = storeName, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                                         else Text(storeName.take(1), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = SouqPalette.PetrolSoft)
                                     }
                                     if (store.optString("verification_status") == "verified") Box(Modifier.align(Alignment.BottomEnd).size(16.dp).clip(CircleShape).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Default.Check, null, modifier = Modifier.size(9.dp), tint = Color(0xFF071D18))
+                                        Icon(Icons.Default.Check, null, modifier = Modifier.size(9.dp), tint = Color(0xFF160D33))
                                     }
                                 }
                                 Text(storeName, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -413,60 +409,6 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
             }
         }
 
-        // ---------------- reels ----------------
-        if (reelItems.length() > 0) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SouqSectionBar(
-                        title = uiText(language, "ريلز المتاجر", "Store reels", "ڕیلزی فرۆشگاکان"),
-                        subtitle = uiText(language, "شاهد المنتجات بالفيديو", "See products in motion", "بەرهەمەکان بە ڤیدیۆ ببینە"),
-                        actionLabel = uiText(language, "الكل", "All", "هەموو"),
-                        onAction = { onNavigate(Screen.REELS) }
-                    )
-                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(reelItems.length()) { index ->
-                            val reel = reelItems.optJSONObject(index) ?: JSONObject()
-                            val thumb = reel.optString("thumbnail_url").takeIf { it.startsWith("http") }
-                            val caption = reel.optString("caption").ifBlank { uiText(language, "ريل", "Reel", "ڕیل") }
-                            Box(
-                                Modifier.width(126.dp).height(184.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(SouqPalette.PetrolDeep)
-                                    .clickable { onNavigate(Screen.REELS) }
-                            ) {
-                                if (thumb != null) {
-                                    AsyncImage(
-                                        model = thumb,
-                                        contentDescription = caption,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                }
-                                Box(
-                                    Modifier.fillMaxSize().background(
-                                        Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)))
-                                    )
-                                )
-                                Box(
-                                    Modifier.align(Alignment.Center).size(40.dp)
-                                        .background(Color.White.copy(alpha = 0.22f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
-                                Text(
-                                    caption,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.align(Alignment.BottomStart).padding(10.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // ---------------- promo carousel ----------------
         item {
             val circle = androidx.compose.foundation.shape.CircleShape
@@ -488,14 +430,6 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
                     ),
                     Screen.SEARCH
                 ),
-                Pair(
-                    Triple(
-                        SouqIcons.Reels,
-                        uiText(language, "تسوّق بالفيديو", "Shop with video", "بازاڕکردن بە ڤیدیۆ"),
-                        uiText(language, "شاهد الريلز واكتشف الجديد.", "Watch reels and find what's new.", "ڕیلز ببینە و نوێ بدۆزەوە.")
-                    ),
-                    Screen.REELS
-                )
             )
             val promoPager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { promos.size })
             LaunchedEffect(Unit) {
@@ -620,7 +554,8 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
         items(feedItems.length()) { index ->
             val entry = feedItems.optJSONObject(index) ?: JSONObject()
             val postId = entry.optString("id")
-            val isReel = entry.optString("content_type") == "reel"
+            // Reels were removed from the app; reel entries in the feed are skipped.
+            if (entry.optString("content_type") == "reel") return@items
             val author = entry.optString("display_name").ifBlank { entry.optString("username").ifBlank { entry.optString("store_name").ifBlank { "GLOBAL SOUQ" } } }
             val handle = entry.optString("username").ifBlank { entry.optString("store_name") }
             val liked = likedPosts[postId] == true
@@ -642,36 +577,13 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        if (isReel) Box(
-                            Modifier.clip(RoundedCornerShape(50))
-                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                        ) {
-                            Text("Reels", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        }
                     }
                     val text = entry.optString("body").ifBlank { entry.optString("caption") }
                     if (text.isNotBlank()) Text(text, style = MaterialTheme.typography.bodyMedium)
-                    if (isReel) {
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(SouqPalette.PetrolDeep)
-                                .clickable { onNavigate(Screen.REELS) }.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(SouqIcons.Reels, null, tint = SouqPalette.Copper, modifier = Modifier.size(26.dp))
-                            Text(
-                                uiText(language, "شاهد الفيديو في الريلز", "Watch this video in Reels", "ڤیدیۆکە لە ڕیڵز ببینە"),
-                                color = Color.White,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else {
-                        val postMedia = entry.optJSONArray("media") ?: JSONArray()
-                        (0 until postMedia.length()).forEach { mediaIndex ->
-                            val mediaId = postMedia.optString(mediaIndex)
-                            if (mediaId.isNotBlank()) Box(Modifier.clip(RoundedCornerShape(18.dp))) { SocialMediaImage(mediaId) }
-                        }
+                    val postMedia = entry.optJSONArray("media") ?: JSONArray()
+                    (0 until postMedia.length()).forEach { mediaIndex ->
+                        val mediaId = postMedia.optString(mediaIndex)
+                        if (mediaId.isNotBlank()) Box(Modifier.clip(RoundedCornerShape(18.dp))) { SocialMediaImage(mediaId) }
                     }
                     if (entry.optString("store_id").isNotBlank() && entry.optString("store_id") != "null") {
                         Row(
@@ -690,7 +602,7 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
                             )
                         }
                     }
-                    if (!isReel && postId.isNotBlank()) {
+                    if (postId.isNotBlank()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = {
                                 val newState = !liked

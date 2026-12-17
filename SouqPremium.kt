@@ -49,19 +49,19 @@ import androidx.compose.ui.unit.sp
  * in the light "bone & terracotta" theme and in the dark "espresso" theme.
  * ---------------------------------------------------------------------------------------------- */
 
-/** The brand's signature deep-petrol gradient used for hero surfaces (always dark, so white ink is always safe). */
+/** The brand's signature deep-violet gradient used for hero surfaces (always dark, so white ink is always safe). */
 internal val SouqBrandGradient = Brush.linearGradient(
     listOf(
-        Color(0xFF05241F),
+        Color(0xFF1A1040),
         SouqPalette.PetrolDeep,
         SouqPalette.Petrol,
         SouqPalette.PetrolSoft
     )
 )
 
-/** Royal gold gradient used for primary calls to action. */
+/** Electric violet gradient used for primary calls to action. */
 internal val SouqAccentGradient = Brush.linearGradient(
-    listOf(Color(0xFFF2C14E), SouqPalette.Copper, Color(0xFFB07D1F))
+    listOf(Color(0xFFA78BFA), SouqPalette.Copper, Color(0xFF6D28D9))
 )
 
 /**

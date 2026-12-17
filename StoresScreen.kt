@@ -81,7 +81,7 @@ internal fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(SouqBrandGradient).padding(horizontal = 16.dp, vertical = 13.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(11.dp)) {
                 Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                    Icon(SouqIcons.Store, null, Modifier.size(21.dp), tint = Color(0xFFF2C14E))
+                    Icon(SouqIcons.Store, null, Modifier.size(21.dp), tint = Color(0xFFA78BFA))
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("تجار موثوقون ومُتحقق منهم", color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)

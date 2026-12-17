@@ -71,14 +71,14 @@ internal fun SouqLogo3D(modifier: Modifier = Modifier, animated: Boolean = true,
         val cy = size.height / 2f
         val r = s * 0.31f
         val tilt = 0.38f
-        val goldLight = Color(0xFFFFD98A)
-        val gold = Color(0xFFE3A63A)
-        val goldDark = Color(0xFF9A6A1F)
+        val goldLight = Color(0xFFDDD6FE)
+        val gold = Color(0xFF8B5CF6)
+        val goldDark = Color(0xFF4C2FBF)
 
         if (showTile) {
             val corner = s * 0.22f
             drawRoundRect(
-                brush = Brush.linearGradient(listOf(Color(0xFF1D4A40), Color(0xFF071D18)), start = Offset(0f, 0f), end = Offset(size.width, size.height)),
+                brush = Brush.linearGradient(listOf(Color(0xFF3B2A75), Color(0xFF160D33)), start = Offset(0f, 0f), end = Offset(size.width, size.height)),
                 cornerRadius = CornerRadius(corner, corner)
             )
             drawRoundRect(color = Color.White.copy(alpha = 0.10f), cornerRadius = CornerRadius(corner, corner), style = Stroke(width = s * 0.012f))
@@ -137,7 +137,7 @@ internal fun SouqLogo3D(modifier: Modifier = Modifier, animated: Boolean = true,
         // sphere body, lit from the top-left
         drawCircle(
             brush = Brush.radialGradient(
-                0f to Color(0xFFFFF0C2), 0.28f to Color(0xFFF2C14E), 0.62f to Color(0xFFD9A441), 1f to Color(0xFF6E4A0E),
+                0f to Color(0xFFEDE9FE), 0.28f to Color(0xFFA78BFA), 0.62f to Color(0xFF8B5CF6), 1f to Color(0xFF3B1E8F),
                 center = Offset(cx - r * 0.35f, cy - r * 0.40f),
                 radius = r * 1.55f
             ),
@@ -166,7 +166,7 @@ internal fun SouqLogo3D(modifier: Modifier = Modifier, animated: Boolean = true,
                     if (first) { path.moveTo(sx, sy); first = false } else path.lineTo(sx, sy)
                 }
                 path.close()
-                drawPath(path, color = Color(0xFFF7E6C8).copy(alpha = 0.82f))
+                drawPath(path, color = Color(0xFFEDE9FE).copy(alpha = 0.82f))
             }
             // meridians and parallels
             val gridColor = Color.White.copy(alpha = 0.16f)

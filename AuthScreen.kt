@@ -103,6 +103,8 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
     var otpCode by remember { mutableStateOf("") }
     var failedAttempts by remember { mutableIntStateOf(0) }
     var showApiSettings by remember { mutableStateOf(false) }
+    var rememberMe by remember { mutableStateOf(prefs.getBoolean("remember_me", true)) }
+    var agreedTerms by remember { mutableStateOf(false) }
     var apiUrl by remember { mutableStateOf(ApiClient.baseUrl(context)) }
     var apiConnectionMessage by remember { mutableStateOf("") }
     // Success is tracked explicitly (AUDIT_REPORT #15): translated messages no longer start with "تم".
@@ -120,7 +122,7 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
     }
     val countries = listOf("+1" to "US/CA", "+20" to "EG", "+44" to "UK", "+49" to "DE", "+90" to "TR", "+962" to "JO", "+964" to "IQ", "+965" to "KW", "+966" to "SA", "+971" to "AE", "+972" to "PS", "+973" to "BH", "+974" to "QA", "+961" to "LB", "+963" to "SY", "+212" to "MA", "+216" to "TN", "+213" to "DZ", "+218" to "LY", "+34" to "ES", "+33" to "FR")
     LaunchedEffect(isLogin) {
-        identifier = if (isLogin) prefs.getString("last_identifier", "").orEmpty() else ""
+        identifier = if (isLogin && prefs.getBoolean("remember_me", true)) prefs.getString("last_identifier", "").orEmpty() else ""
         password = ""; confirmPassword = ""; stage = 0; statusMessage = ""; challengeId = ""; otpCode = ""; failedAttempts = 0
         if (isLogin && prefs.getBoolean("just_verified", false)) {
             statusMessage = uiText(language, "تم توثيق حسابك. سجّل الدخول الآن.", "Your account is verified. Sign in now.", "هەژمارەکەت پشتڕاستکرایەوە. ئێستا بچۆ ژوورەوە.").also { successMessage = it }
@@ -147,7 +149,8 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
             val result = withContext(Dispatchers.IO) { ApiClient.login(context, identifier.trim(), password) }
             loading = false
             if (result.ok) {
-                prefs.edit().putString("last_identifier", identifier.trim()).apply()
+                if (rememberMe) prefs.edit().putString("last_identifier", identifier.trim()).apply()
+                else prefs.edit().remove("last_identifier").apply()
                 statusMessage = uiText(language, "تم تسجيل الدخول بنجاح.", "Signed in successfully.", "بە سەرکەوتوویی چوویتە ژوورەوە.").also { successMessage = it }
                 val mustChange = try { JSONObject(result.body).optBoolean("must_change_password", false) } catch (_: Exception) { false }
                 onNavigate(if (mustChange) Screen.PASSWORD_CHANGE else Screen.HOME)
@@ -340,7 +343,12 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
                                 }
                             }
                         )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { rememberMe = !rememberMe; prefs.edit().putBoolean("remember_me", rememberMe).apply() }) {
+                                Checkbox(checked = rememberMe, onCheckedChange = { rememberMe = it; prefs.edit().putBoolean("remember_me", it).apply() })
+                                Text(uiText(language, "تذكرني", "Remember me", "بیرم بهێنێ"), style = MaterialTheme.typography.labelLarge)
+                            }
+                            Spacer(Modifier.weight(1f))
                             TextButton(onClick = { onNavigate(Screen.FORGOT_PASSWORD) }) {
                                 Text(
                                     uiText(language, "نسيت كلمة المرور؟", "Forgot password?", "وشەی نهێنیت لەبیرچووە؟"),
@@ -604,11 +612,14 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
                             state = if (confirmPassword.isEmpty()) null else confirmPassword == password,
                             supportingText = if (confirmPassword.isNotEmpty() && confirmPassword != password) uiText(language, "كلمتا المرور غير متطابقتين", "Passwords do not match", "وشەکان وەک یەک نین") else null
                         )
-                        Text(
-                            uiText(language, "بإنشاء الحساب فأنت توافق على شروط الاستخدام وسياسة الخصوصية.", "By creating an account you agree to the Terms of Use and Privacy Policy.", "بە دروستکردنی هەژمار ڕازیت بە مەرجەکانی بەکارهێنان و سیاسەتی تایبەتمەندیمان."),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = agreedTerms, onCheckedChange = { agreedTerms = it })
+                            Text(
+                                uiText(language, "أوافق على الشروط والأحكام وسياسة الخصوصية.", "I agree to the Terms of Use and Privacy Policy.", "ڕازیم بە مەرجەکانی بەکارهێنان و سیاسەتی تایبەتمەندیمان."),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         if (BuildConfig.PRIVACY_POLICY_URL.isNotBlank()) {
                             val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                             TextButton(onClick = { runCatching { uriHandler.openUri(BuildConfig.PRIVACY_POLICY_URL) } }) {
@@ -618,7 +629,7 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
                         SouqPrimaryButton(
                             label = uiText(language, "إنشاء الحساب", "Create account", "هەژمار دروست بکە"),
                             onClick = { doRegister() },
-                            enabled = password.isNotEmpty() && password == confirmPassword,
+                            enabled = password.isNotEmpty() && password == confirmPassword && agreedTerms,
                             loading = loading,
                             icon = Icons.Default.HowToReg
                         )

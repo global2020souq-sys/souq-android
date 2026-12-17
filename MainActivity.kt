@@ -49,7 +49,6 @@ internal enum class Screen(val labelAr: String, val labelEn: String, val labelKu
     CART("السلة", "Cart", "سەبەتە"),
     PRODUCTS("المنتجات", "Products", "بەرهەمەکان"),
     CHATS("المحادثات", "Chats", "چاتەکان"),
-    REELS("رليز", "Reels", "ڕیلز"),
     ORDERS("الطلبات", "Orders", "داواکارییەکان"),
     PROFILE("الملف الشخصي", "Profile", "پرۆفایل"),
     SETTINGS("الإعدادات", "Settings", "ڕێکخستنەکان"),
@@ -93,7 +92,7 @@ internal fun GlobalSouqApp(signedIn: Boolean) {
         if (target == screen) return
         when {
             target == Screen.WELCOME || target == Screen.LOGIN || target == Screen.REGISTER || target == Screen.HOME -> backStack.clear()
-            target == Screen.STORES || target == Screen.REELS || target == Screen.CHATS || target == Screen.PROFILE -> { backStack.clear(); backStack.add(Screen.HOME) }
+            target == Screen.STORES || target == Screen.CHATS || target == Screen.PROFILE -> { backStack.clear(); backStack.add(Screen.HOME) }
             else -> backStack.add(screen)
         }
         screen = target
@@ -125,30 +124,30 @@ internal fun GlobalSouqApp(signedIn: Boolean) {
     val rtl = language != "en"
     val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val souqColors = lightColorScheme(
-        primary = Color(0xFF0E3B33), onPrimary = Color(0xFFFFFDF7),
-        primaryContainer = Color(0xFFDCEFE7), onPrimaryContainer = Color(0xFF06231D),
-        secondary = Color(0xFFC08A1E), onSecondary = Color(0xFF241A02),
-        secondaryContainer = Color(0xFFF7E9C6), onSecondaryContainer = Color(0xFF5F430A),
-        tertiary = Color(0xFF1F6F5E), onTertiary = Color(0xFFFFFDF7),
-        tertiaryContainer = Color(0xFFD5EDE4), onTertiaryContainer = Color(0xFF06231D),
-        background = Color(0xFFF6F4EA), onBackground = Color(0xFF0B1F1A),
-        surface = Color(0xFFFFFDF6), onSurface = Color(0xFF0B1F1A),
-        surfaceVariant = Color(0xFFE7EDE4), onSurfaceVariant = Color(0xFF5C6B60),
-        surfaceContainerLowest = Color(0xFFFFFDF6), surfaceContainerLow = Color(0xFFFAF8EF),
-        surfaceContainer = Color(0xFFF6F4EA), surfaceContainerHigh = Color(0xFFE7EDE4), surfaceContainerHighest = Color(0xFFFFFDF6),
-        outline = Color(0xFFA8B5A8), outlineVariant = Color(0xFFDCE4DA)
+        primary = Color(0xFF6D28D9), onPrimary = Color(0xFFFEFDFE),
+        primaryContainer = Color(0xFFEDE9FE), onPrimaryContainer = Color(0xFF2E1065),
+        secondary = Color(0xFF7C3AED), onSecondary = Color(0xFFFEFDFE),
+        secondaryContainer = Color(0xFFEDE9FE), onSecondaryContainer = Color(0xFF2E1065),
+        tertiary = Color(0xFF8B5CF6), onTertiary = Color(0xFFFEFDFE),
+        tertiaryContainer = Color(0xFFEDE9FE), onTertiaryContainer = Color(0xFF2E1065),
+        background = Color(0xFFF7F5FB), onBackground = Color(0xFF1A1230),
+        surface = Color(0xFFFEFDFE), onSurface = Color(0xFF1A1230),
+        surfaceVariant = Color(0xFFEAE6F4), onSurfaceVariant = Color(0xFF5F5A75),
+        surfaceContainerLowest = Color(0xFFFEFDFE), surfaceContainerLow = Color(0xFFFAF8FD),
+        surfaceContainer = Color(0xFFF7F5FB), surfaceContainerHigh = Color(0xFFEAE6F4), surfaceContainerHighest = Color(0xFFFEFDFE),
+        outline = Color(0xFFAFA8C4), outlineVariant = Color(0xFFDFDAEC)
     )
     val souqDarkColors = darkColorScheme(
-        primary = Color(0xFFE9C46A), onPrimary = Color(0xFF241A02),
-        primaryContainer = Color(0xFF3D2F0A), onPrimaryContainer = Color(0xFFF7E9C6),
-        secondary = Color(0xFF7FD8BC), onSecondary = Color(0xFF04211A),
-        secondaryContainer = Color(0xFF14453A), onSecondaryContainer = Color(0xFFD7F3E9),
-        tertiary = Color(0xFFD6C7A8), onTertiary = Color(0xFF0B1F1A),
-        tertiaryContainer = Color(0xFF1D4A40), onTertiaryContainer = Color(0xFFF5F1E6),
-        background = Color(0xFF0A1411), onBackground = Color(0xFFF5F1E6),
-        surface = Color(0xFF10201B), onSurface = Color(0xFFF5F1E6),
-        surfaceVariant = Color(0xFF1B332C), onSurfaceVariant = Color(0xFFA9BCB0),
-        outline = Color(0xFF6E837A), outlineVariant = Color(0xFF24382F)
+        primary = Color(0xFFA78BFA), onPrimary = Color(0xFF1E1043),
+        primaryContainer = Color(0xFF3B2A75), onPrimaryContainer = Color(0xFFEDE9FE),
+        secondary = Color(0xFFC4B5FD), onSecondary = Color(0xFF1E1043),
+        secondaryContainer = Color(0xFF2E2160), onSecondaryContainer = Color(0xFFEDE9FE),
+        tertiary = Color(0xFFB9A5FB), onTertiary = Color(0xFF160D33),
+        tertiaryContainer = Color(0xFF2E2160), onTertiaryContainer = Color(0xFFF3EFFA),
+        background = Color(0xFF0D0718), onBackground = Color(0xFFF3EFFA),
+        surface = Color(0xFF151028), onSurface = Color(0xFFF3EFFA),
+        surfaceVariant = Color(0xFF241B42), onSurfaceVariant = Color(0xFFB6AECB),
+        outline = Color(0xFF6F6690), outlineVariant = Color(0xFF2C2250)
     )
     MaterialTheme(
         colorScheme = if (darkMode) souqDarkColors else souqColors,

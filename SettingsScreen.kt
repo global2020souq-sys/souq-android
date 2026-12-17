@@ -61,7 +61,6 @@ fun SettingsScreen(
     language: String,
     isMerchant: Boolean,
     onLanguage: (String) -> Unit,
-    onOpenSavedReels: () -> Unit,
     darkMode: Boolean,
     onDarkModeChange: (Boolean) -> Unit
 ) {
@@ -76,7 +75,7 @@ fun SettingsScreen(
             SettingsEntry("appearance", "المظهر والوضع الليلي وحجم الخط", "تخصيص شكل التطبيق", Icons.Default.Palette),
             SettingsEntry("language", "اللغة والمنطقة والترجمة", "لغة الواجهة والمنطقة", Icons.Default.Language, "language"),
             SettingsEntry("messages", "الرسائل والمحادثات", "طلبات الرسائل وحالة النشاط والقراءة", Icons.Default.Mail, "messages"),
-            SettingsEntry("content", "القصص والريلز والمنشورات", "التعليقات والردود والمحفوظات", Icons.Default.PlayCircle, "comments"),
+            SettingsEntry("content", "القصص والمنشورات", "التعليقات والردود والمحفوظات", Icons.Default.PlayCircle, "comments"),
             SettingsEntry("blocked", "الحظر والكتم والكلمات المخفية", "إدارة الحسابات المحظورة", Icons.Default.Block, "blocked"),
             SettingsEntry("merchant", "أدوات التاجر وإدارة المتجر", "طلبات التاجر والمتجر والمنتجات", Icons.Default.Store, "merchant"),
             SettingsEntry("verification", "التوثيق وحالة الحساب", "حالة التوثيق وطلب المراجعة", Icons.Default.Verified, "merchant"),
@@ -129,7 +128,7 @@ fun SettingsScreen(
             }
         }
     } else if (page.detailKey != null) {
-        SettingsDetailScreen(language, isMerchant, onLanguage, onOpenSavedReels, page.detailKey, page.title) { selected = null }
+        SettingsDetailScreen(language, isMerchant, onLanguage, page.detailKey, page.title) { selected = null }
     } else {
         SettingsInfoPage(page, language, darkMode, onDarkModeChange) { selected = null }
     }
@@ -351,7 +350,7 @@ private fun SettingsInfoPage(
                     Box(Modifier.fillMaxWidth().background(SouqBrandGradient).padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Notifications, null, tint = Color(0xFFF2C14E), modifier = Modifier.size(26.dp))
+                                Icon(Icons.Default.Notifications, null, tint = Color(0xFFA78BFA), modifier = Modifier.size(26.dp))
                             }
                             Spacer(Modifier.width(14.dp))
                             Column {
@@ -502,7 +501,6 @@ private fun SettingsDetailScreen(
     language: String,
     isMerchant: Boolean,
     onLanguage: (String) -> Unit,
-    onOpenSavedReels: () -> Unit,
     initialSection: String,
     pageTitle: String,
     onBack: () -> Unit
@@ -772,8 +770,7 @@ private fun SettingsDetailScreen(
             }
         }
         item {
-            SettingsGroup("saved", "العناصر المحفوظة", "المنشورات والريلز التي تحفظها", Icons.Default.Bookmark, expanded, ::toggleSection) {
-                SettingsAction("الريلز المحفوظة", "عرض الفيديوهات التي حفظتها", Icons.Default.PlayCircle, onOpenSavedReels)
+            SettingsGroup("saved", "العناصر المحفوظة", "المنشورات التي تحفظها", Icons.Default.Bookmark, expanded, ::toggleSection) {
                 SettingsAction("المنشورات المحفوظة", "عرض المنشورات التي حفظتها", Icons.Default.Bookmark) {
                     scope.launch {
                         val result = withContext(Dispatchers.IO) { ApiClient.savedSocialPosts(context) }
@@ -791,7 +788,7 @@ private fun SettingsDetailScreen(
         }
         item {
             SettingsGroup("privacy", "خصوصية الحساب", "عام أو خاص", Icons.Default.Lock, expanded, ::toggleSection) {
-                SettingsSwitch("حساب خاص", "يطبق الخادم الخصوصية على المنشورات والريلز والقصص", privateAccount, enabled = "privacy_private_account" !in pendingSocialKeys) {
+                SettingsSwitch("حساب خاص", "يطبق الخادم الخصوصية على المنشورات والقصص", privateAccount, enabled = "privacy_private_account" !in pendingSocialKeys) {
                     privateAccount = it; persistSocial("privacy_private_account", it)
                 }
                 SettingsNote("الخصوصية محفوظة في PostgreSQL. الحساب الخاص يحوّل المتابعات الجديدة إلى طلبات موافقة.")
@@ -847,7 +844,7 @@ private fun SettingsDetailScreen(
         item {
             SettingsGroup("comments", "التعليقات", "التحكم بالتعليقات والتفاعل", Icons.Default.ModeComment, expanded, ::toggleSection) {
                 SettingsSwitch("السماح بالتعليقات", "تفضيل إظهار/السماح بالتعليقات", commentsEnabled, enabled = "comments_enabled" !in pendingSocialKeys) { commentsEnabled = it; persistSocial("comments_enabled", it) }
-                SettingsNote("يمنع الخادم التعليقات الجديدة على المنشورات والريلز عند إيقاف هذا الخيار.")
+                SettingsNote("يمنع الخادم التعليقات الجديدة على المنشورات عند إيقاف هذا الخيار.")
             }
         }
         item {
@@ -1092,9 +1089,9 @@ private fun AppearancePreviewCard(
         border = BorderStroke(if (selected) 2.dp else 1.dp, edge)
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.fillMaxWidth(0.55f).height(8.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFFD9A441) else Color(0xFF0E2B25)))
-            Box(Modifier.fillMaxWidth(0.8f).height(6.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFF1D4A40) else Color(0xFFE3E9E2)))
-            Box(Modifier.fillMaxWidth(0.4f).height(6.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFF2A5A50) else Color(0xFFD9A441)))
+            Box(Modifier.fillMaxWidth(0.55f).height(8.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFF8B5CF6) else Color(0xFF2A1B54)))
+            Box(Modifier.fillMaxWidth(0.8f).height(6.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFF3B2A75) else Color(0xFFE3E9E2)))
+            Box(Modifier.fillMaxWidth(0.4f).height(6.dp).clip(RoundedCornerShape(50)).background(if (dark) Color(0xFF2A5A50) else Color(0xFF8B5CF6)))
             Text(title, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = if (dark) Color(0xFFF5F1E6) else Color(0xFF0B1F1A))
         }
     }

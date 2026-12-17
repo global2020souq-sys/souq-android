@@ -37,16 +37,17 @@ import androidx.compose.ui.unit.sp
 
 /** Shared visual language for every GLOBAL SOUQ Android surface. */
 internal object SouqPalette {
-    // GLOBAL SOUQ — royal emerald + gold identity (matches the live app's teal/gold, elevated)
-    val Petrol = Color(0xFF0E2B25)       // deep emerald
-    val PetrolDeep = Color(0xFF071D18)  // near-black emerald
-    val PetrolSoft = Color(0xFF1D4A40)  // soft emerald
-    val Copper = Color(0xFFD9A441)      // royal gold accent
-    val Ivory = Color(0xFFF5F1E6)       // bone
-    val WarmWhite = Color(0xFFFFFDF7)
-    val Charcoal = Color(0xFF0B1F1A)
-    val Muted = Color(0xFF6E7B74)
-    val LightStone = Color(0xFFE3E9E2)
+    // GLOBAL SOUQ — royal violet identity (deep night purple + electric violet, like the new brand look)
+    val Petrol = Color(0xFF2A1B54)       // deep violet
+    val PetrolDeep = Color(0xFF160D33)  // near-black violet
+    val PetrolSoft = Color(0xFF4A3390)  // soft violet
+    val Copper = Color(0xFF8B5CF6)      // electric violet accent
+    val CopperBright = Color(0xFFA78BFA) // light violet for gradients
+    val Ivory = Color(0xFFF3EFFA)       // lavender white
+    val WarmWhite = Color(0xFFFEFDFE)
+    val Charcoal = Color(0xFF0D0718)
+    val Muted = Color(0xFF7D7794)
+    val LightStone = Color(0xFFE9E4F4)
 }
 
 internal val SouqShapes = Shapes(

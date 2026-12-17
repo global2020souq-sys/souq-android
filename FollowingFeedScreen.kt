@@ -40,7 +40,7 @@ internal fun FollowingFeedScreen(language: String) {
     var feedItems by remember { mutableStateOf(JSONArray()) }
     var status by remember { mutableStateOf("جارٍ تحميل منشورات الحسابات التي تتابعها…") }
     var loading by remember { mutableStateOf(false) }
-    fun refresh() { scope.launch { loading=true; val r=withContext(Dispatchers.IO){ApiClient.followingFeed(context)}; loading=false; if(r.ok) { try { feedItems=JSONArray(r.body); status=if(feedItems.length()==0) "لا توجد منشورات بعد. ابدأ بمتابعة المستخدمين والتجار." else "أحدث منشورات وReels للحسابات التي تتابعها." } catch (_:Exception) { status="استجابة الخلاصة غير صالحة." } } else status="تعذر تحميل الخلاصة (${r.status})." } }
+    fun refresh() { scope.launch { loading=true; val r=withContext(Dispatchers.IO){ApiClient.followingFeed(context)}; loading=false; if(r.ok) { try { feedItems=JSONArray(r.body); status=if(feedItems.length()==0) "لا توجد منشورات بعد. ابدأ بمتابعة المستخدمين والتجار." else "أحدث منشورات الحسابات التي تتابعها." } catch (_:Exception) { status="استجابة الخلاصة غير صالحة." } } else status="تعذر تحميل الخلاصة (${r.status})." } }
     LaunchedEffect(Unit) { refresh() }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().pointerInput(loading) {

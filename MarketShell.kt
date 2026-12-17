@@ -75,7 +75,7 @@ internal fun createChatAudioRecorder(context: android.content.Context): MediaRec
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -> Unit, onBack: () -> Unit, onLogout: () -> Unit, onLanguage: (String) -> Unit, darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
-    val tabs = listOf(Screen.HOME, Screen.STORES, Screen.REELS, Screen.CHATS, Screen.PROFILE)
+    val tabs = listOf(Screen.HOME, Screen.STORES, Screen.CHATS, Screen.PROFILE)
     var isMerchant by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var tabResetKey by remember { mutableStateOf(0) }
@@ -206,12 +206,10 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
         var typingStatus by remember { mutableStateOf("") }
         var editingMessageId by remember { mutableStateOf<String?>(null) }
         var editingDraft by remember { mutableStateOf("") }
-        var reelsList by remember { mutableStateOf(JSONArray()) }
         var selectedConversationId by remember { mutableStateOf<String?>(null) }
         var chatTargetUserId by remember { mutableStateOf<String?>(null) }
         var chatUserBlocked by remember { mutableStateOf(false) }
         var messageDraft by remember { mutableStateOf("") }
-        var reelCommentDraft by remember { mutableStateOf("") }
         var chatWebSocket by remember { mutableStateOf<WebSocket?>(null) }
         var voiceRecorder by remember { mutableStateOf<MediaRecorder?>(null) }
         var voiceFile by remember { mutableStateOf<File?>(null) }
@@ -306,10 +304,6 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                         if (blockStatus.ok) try { chatUserBlocked = JSONObject(blockStatus.body).optBoolean("blocked") } catch (_: Exception) { }
                     }
                 }
-            } else if (screen == Screen.REELS) {
-                val result = withContext(Dispatchers.IO) { ApiClient.reels(context) }
-                apiMessage = if (result.ok) "متصل بالخادم" else "تعذر الاتصال (${result.status}): ${result.errorText(language)}"
-                if (result.ok) try { reelsList = JSONArray(result.body) } catch (_: Exception) { apiMessage = "استجابة Reels غير صالحة" }
             }
         }
         DisposableEffect(screen, selectedConversationId) {
@@ -672,7 +666,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                                 }
                                 Box(Modifier.fillMaxWidth()) {
                                     Card(Modifier.fillMaxWidth(0.84f).align(if (isOwnMessage) Alignment.CenterEnd else Alignment.CenterStart).combinedClickable(onClick={}, onLongClick={ selectedMessageMenuId=messageId }), shape = if (isOwnMessage) RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 4.dp) else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp), colors = CardDefaults.cardColors(containerColor = if (isOwnMessage) SouqPalette.Petrol else MaterialTheme.colorScheme.surfaceVariant)) { Column(Modifier.padding(12.dp)) {
-                                        if (message.optString("reply_to_message_id").isNotBlank()) Text("↩ " + uiText(language, "رد على رسالة", "Reply", "وەڵام"), style = MaterialTheme.typography.labelSmall, color = if (isOwnMessage) Color(0xFFF2C14E) else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                                        if (message.optString("reply_to_message_id").isNotBlank()) Text("↩ " + uiText(language, "رد على رسالة", "Reply", "وەڵام"), style = MaterialTheme.typography.labelSmall, color = if (isOwnMessage) Color(0xFFA78BFA) else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                                         val messageDeleted = message.optString("deleted_at").let { it.isNotBlank() && it != "null" }
                                         Text(if (messageDeleted) "تم حذف هذه الرسالة" else message.optString("body"), fontStyle = if (messageDeleted) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal, color = if (messageDeleted) (if (isOwnMessage) Color.White.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurfaceVariant) else if (isOwnMessage) Color.White else Color.Unspecified)
                                         if (message.optString("attachment_url").isNotBlank()) {
@@ -693,7 +687,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                                         val messageRead = message.optString("read_at").isNotBlank() && message.optString("read_at") != "null"
                                         Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(formatIso(message.optString("created_at"), "HH:mm"), style = MaterialTheme.typography.labelSmall, color = if (isOwnMessage) Color.White.copy(alpha = 0.65f) else MaterialTheme.colorScheme.onSurfaceVariant)
-                                            if (isOwnMessage) Text(if (messageRead) "✓✓" else "✓", style = MaterialTheme.typography.labelSmall, color = if (messageRead) Color(0xFFF2C14E) else Color.White.copy(alpha = 0.65f))
+                                            if (isOwnMessage) Text(if (messageRead) "✓✓" else "✓", style = MaterialTheme.typography.labelSmall, color = if (messageRead) Color(0xFFA78BFA) else Color.White.copy(alpha = 0.65f))
                                         }
                                     } }
                                     DropdownMenu(expanded=selectedMessageMenuId==messageId,onDismissRequest={selectedMessageMenuId=null}) {
@@ -738,16 +732,13 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                         }
                     }
                 }
-                Screen.REELS -> ReelsExperience(reelsList, apiMessage, onNavigate) {
-                    scope.launch { val refreshed = withContext(Dispatchers.IO) { ApiClient.reels(context) }; if (refreshed.ok) try { reelsList = JSONArray(refreshed.body) } catch (_: Exception) { apiMessage = "استجابة Reels غير صالحة" } }
-                }
                 Screen.ORDERS -> OrdersScreen(language, onNavigate)
                 Screen.PROFILE -> ProfileScreen(language, isMerchant, onNavigate)
                 Screen.MERCHANT_STUDIO -> MerchantStudioScreen(language)
                 Screen.REPAIR_PARTS -> SmartSearchExperience(language, if(language=="en") "mobile repair parts" else if(language=="ku") "پارچەکانی چاککردن" else "قطع صيانة الموبايل")
                 Screen.ADVANCED_SERVICES -> MarketplaceServicesScreen(language)
                 Screen.NOTIFICATIONS -> SouqEmptyState(Icons.Default.Notifications, uiText(language, "الإشعارات", "Notifications", "ئاگادارکردنەوەکان"), uiText(language, "افتح أيقونة الجرس بالأعلى لعرض نشاطك", "Tap the bell at the top to see your activity", "کرتە لە زەنگەکە بکە لە سەرەوە"))
-                Screen.SETTINGS -> SettingsScreen(language, isMerchant, onLanguage = onLanguage, onOpenSavedReels = { onNavigate(Screen.REELS) }, darkMode = darkMode, onDarkModeChange = onDarkModeChange)
+                Screen.SETTINGS -> SettingsScreen(language, isMerchant, onLanguage = onLanguage, darkMode = darkMode, onDarkModeChange = onDarkModeChange)
                 else -> SouqEmptyState(Icons.Default.AutoAwesome, uiText(language, "قريباً", "Coming soon", "بەم زووانە"), uiText(language, "هذه الميزة قيد التطوير", "This feature is being built", "ئەم تایبەتمەندییە لە ژێر دروستکردندایە"))
             }
             }
@@ -778,7 +769,6 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
 internal fun souqIconFor(screen: Screen): androidx.compose.ui.graphics.vector.ImageVector = when (screen) {
     Screen.HOME -> SouqIcons.Home
     Screen.STORES -> SouqIcons.Store
-    Screen.REELS -> SouqIcons.Reels
     Screen.CHATS -> SouqIcons.Chat
     Screen.PROFILE -> SouqIcons.Profile
     Screen.SEARCH -> SouqIcons.Search
@@ -793,7 +783,6 @@ internal fun iconFor(screen: Screen) = when (screen) {
     Screen.STORES -> Icons.Default.Store
     Screen.ORDERS -> Icons.Default.ReceiptLong
     Screen.PROFILE -> Icons.Default.Person
-    Screen.REELS -> Icons.Default.PlayCircle
     Screen.COMMERCE_TOOLS -> Icons.Default.Explore
     Screen.ADVANCED_SERVICES -> Icons.Default.Build
     Screen.CHATS -> Icons.Default.Chat
