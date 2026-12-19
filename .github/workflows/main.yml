@@ -6,8 +6,25 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+      - name: Extract project from the uploaded zip
+        run: |
+          ZIP_NAME="souq_violet_build39.zip"
+          if [ ! -f "$ZIP_NAME" ]; then
+            echo "::error::'$ZIP_NAME' not found at the repo root. Update ZIP_NAME in this workflow step to the zip file you uploaded."
+            exit 1
+          fi
+          TMP_DIR="$(mktemp -d)"
+          unzip -q "$ZIP_NAME" -d "$TMP_DIR"
+          SRC_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -1)"
+          if [ -z "$SRC_DIR" ]; then
+            echo "::error::Could not find a project folder inside '$ZIP_NAME'."
+            exit 1
+          fi
+          cp -a "$SRC_DIR"/. "$GITHUB_WORKSPACE"/
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -19,14 +36,68 @@ jobs:
         id: api
         run: |
           BASE="${{ vars.GSQ_API_BASE_URL }}"
-          if [ -z "$BASE" ]; then
-            echo "::warning::GSQ_API_BASE_URL is not set yet. Building with a placeholder so you can test the design; the app will install and open but cannot reach a server until you set the variable to your real https:// API URL."
-            BASE="https://api.placeholder.invalid"
-          fi
+          case "$BASE" in
+            https://*) ;;
+            *) echo "::error::Repository variable GSQ_API_BASE_URL must be set to the production https:// API URL."; exit 1 ;;
+          esac
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
+      - name: Run unit tests
+        run: gradle --no-daemon :app:testDebugUnitTest -PGSQ_API_BASE_URL="${{ steps.api.outputs.base }}"
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug -PGSQ_API_BASE_URL="${{ steps.api.outputs.base }}"
+      - name: Build release APK
+        env:
+          KEYSTORE_B64: ${{ secrets.GSQ_RELEASE_KEYSTORE_BASE64 }}
+          GSQ_RELEASE_STORE_PASSWORD: ${{ secrets.GSQ_RELEASE_STORE_PASSWORD }}
+          GSQ_RELEASE_KEY_ALIAS: ${{ secrets.GSQ_RELEASE_KEY_ALIAS }}
+          GSQ_RELEASE_KEY_PASSWORD: ${{ secrets.GSQ_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export GSQ_RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
+          else
+            echo "::warning::Release signing secrets are not set: the release APK falls back to the debug key (internal testing only)."
+          fi
+          gradle --no-daemon :app:assembleRelease -PGSQ_API_BASE_URL="${{ steps.api.outputs.base }}"
+          rm -f "$RUNNER_TEMP/release.jks"
       - uses: actions/upload-artifact@v4
         with:
-          name: GLOBAL_SOUQ_apk_r${{ github.run_number }}
+          name: GLOBAL_SOUQ_debug_apk_internal_testing_only
           path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+      - name: Build release bundle
+        env:
+          KEYSTORE_B64: ${{ secrets.GSQ_RELEASE_KEYSTORE_BASE64 }}
+          GSQ_RELEASE_STORE_PASSWORD: ${{ secrets.GSQ_RELEASE_STORE_PASSWORD }}
+          GSQ_RELEASE_KEY_ALIAS: ${{ secrets.GSQ_RELEASE_KEY_ALIAS }}
+          GSQ_RELEASE_KEY_PASSWORD: ${{ secrets.GSQ_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export GSQ_RELEASE_STORE_FILE="$RUNNER_TEMP/release.jks"
+          else
+            echo "::warning::Release signing secrets are not set: the bundle is unsigned and cannot be uploaded to Google Play."
+          fi
+          gradle --no-daemon :app:bundleRelease -PGSQ_API_BASE_URL="${{ steps.api.outputs.base }}"
+          rm -f "$RUNNER_TEMP/release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GLOBAL_SOUQ_release_aab
+          path: app/build/outputs/bundle/release/*.aab
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -o 'versionName = "[^"]*"' app/build.gradle.kts | head -1 | cut -d'"' -f2)
+          CODE=$(grep -o 'versionCode = [0-9]*' app/build.gradle.kts | head -1 | grep -o '[0-9]*')
+          TAG="v${VERSION}"
+          RELEASE_APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
+          DEBUG_APK=$(ls app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+          AAB=$(ls app/build/outputs/bundle/release/*.aab 2>/dev/null | head -1)
+          APK="${RELEASE_APK:-$DEBUG_APK}"
+          [ -n "$APK" ] || { echo "::error::No APK was produced."; exit 1; }
+          FILES="$APK"
+          [ -n "$AAB" ] && FILES="$FILES $AAB"
+          NOTES="GLOBAL SOUQ v${VERSION} (versionCode ${CODE})${RELEASE_APK:+، موقّع بمفتاح الإصدار}${RELEASE_APK:-، موقّع بمفتاح الاختبار (debug) — للاختبار الداخلي فقط}"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" $FILES --title "GLOBAL SOUQ v${VERSION}" --notes "$NOTES" --latest
