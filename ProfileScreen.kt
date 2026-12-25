@@ -2,6 +2,13 @@ package com.globalsouq.app
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -161,118 +168,200 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
         if (countryId.isNotBlank()) { val cr=withContext(Dispatchers.IO) { ApiClient.cities(context,countryId) }; if (cr.ok) try { val a=JSONObject(cr.body).optJSONArray("data") ?: JSONArray(); cities=(0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { it.optString("id") to (it.optJSONObject("names")?.optString(language)?.takeIf { it.isNotBlank() } ?: it.optJSONObject("names")?.optString("en").orEmpty()) } } } catch (_: Exception) { } }
         countryLabel=countries.firstOrNull { it.first==countryId }?.second.orEmpty(); cityLabel=cities.firstOrNull { it.first==cityId }?.second.orEmpty()
     }
+    // أقسام الملف الشخصي: المنشورات / المتابعون / يتابع، مع انتقال متحرك بينها.
+    var profileTab by remember { mutableStateOf("posts") }
+    var editOpen by remember { mutableStateOf(false) }
+    val ownPostsList = remember(ownPublicSnapshot) { ownPublicSnapshot?.optJSONArray("posts") ?: JSONArray() }
+    val totalLikes = remember(ownPublicSnapshot) {
+        var sum = 0
+        for (i in 0 until (ownPublicSnapshot?.optJSONArray("posts")?.length() ?: 0)) sum += ownPublicSnapshot?.optJSONArray("posts")?.optJSONObject(i)?.optInt("like_count") ?: 0
+        sum
+    }
+    var ownFollowKind by remember { mutableStateOf("") }
+    fun loadOwnFollowList(kind: String) {
+        scope.launch {
+            loading = true
+            val result = withContext(Dispatchers.IO) { ApiClient.userFollowList(context, profileUserId, kind) }
+            loading = false
+            if (result.ok) try {
+                ownFollowList = JSONArray(result.body)
+                ownFollowKind = kind
+                ownFollowListTitle = if (kind == "followers") uiText(language, "المتابعون", "Followers", "شوێنکەوتووان") else uiText(language, "الحسابات التي تتابعها", "Following", "ئەوانەی دەیانشوێنی")
+            } catch (_: Exception) { status = "استجابة القائمة غير صالحة." } else status = "تعذر تحميل القائمة (${result.status})."
+        }
+    }
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement=Arrangement.spacedBy(10.dp)) {
         if (status.isNotBlank()) item {
-            Text(status, Modifier.fillMaxWidth().background(SouqPalette.Petrol.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = SouqPalette.PetrolSoft)
+            Text(status, Modifier.fillMaxWidth().background(SouqPalette.Petrol.copy(alpha = 0.08f), RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        // Instagram-style flat header in the app's own emerald + gold identity.
+        // رأس جديد بأسلوب التصميم المرجعي: أزرار علوية، صورة بالمنتصف بإطار بنفسجي، إحصاءات بأيقونات.
         item {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(84.dp).clickable(enabled = !loading) { avatarPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
-                        Box(Modifier.fillMaxSize().background(Brush.sweepGradient(listOf(SouqPalette.Copper, SouqPalette.PetrolSoft, Color(0xFF6D28D9), SouqPalette.Copper)), CircleShape))
-                        Box(Modifier.fillMaxSize().padding(3.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
-                        if (avatarPreviewUrl != null) AsyncImage(model=avatarPreviewUrl,contentDescription="صورة الملف الشخصي",modifier=Modifier.fillMaxSize().padding(5.dp).clip(CircleShape),contentScale=ContentScale.Crop)
-                        else Box(Modifier.fillMaxSize().padding(5.dp).clip(CircleShape).background(SouqPalette.Petrol.copy(alpha = 0.10f)),contentAlignment=Alignment.Center) { Icon(Icons.Default.Person, null, modifier=Modifier.size(34.dp), tint=SouqPalette.PetrolSoft) }
-                        Box(Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape), contentAlignment=Alignment.Center) { Icon(Icons.Default.AddAPhoto, null, modifier=Modifier.size(13.dp), tint=Color(0xFF160D33)) }
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { avatarPicker.launch("image/*") }, enabled = !loading) {
+                        Icon(Icons.Default.AddAPhoto, uiText(language, "تغيير الصورة", "Change photo", "گۆڕینی وێنە"), tint = MaterialTheme.colorScheme.primary)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        ProfileHeaderStat(profilePostCount, uiText(language,"منشورات","Posts","بابەتەکان"))
-                        ProfileHeaderStat(profileFollowerCount, uiText(language,"متابعون","Followers","شوێنکەوتووان"), enabled = profileUserId.isNotBlank() && !loading) {
-                            scope.launch {
-                                loading = true
-                                val result = withContext(Dispatchers.IO) { ApiClient.userFollowList(context, profileUserId, "followers") }
-                                loading = false
-                                if (result.ok) try { ownFollowList = JSONArray(result.body); ownFollowListTitle = "المتابعون" } catch (_: Exception) { status = "استجابة قائمة المتابعين غير صالحة." } else status = "تعذر تحميل المتابعين (${result.status})."
-                            }
-                        }
-                        ProfileHeaderStat(profileFollowingCount, uiText(language,"يتابع","Following","شوێنکەوتووانە"), enabled = profileUserId.isNotBlank() && !loading) {
-                            scope.launch {
-                                loading = true
-                                val result = withContext(Dispatchers.IO) { ApiClient.userFollowList(context, profileUserId, "following") }
-                                loading = false
-                                if (result.ok) try { ownFollowList = JSONArray(result.body); ownFollowListTitle = "الحسابات التي تتابعها" } catch (_: Exception) { status = "استجابة قائمة المتابَعين غير صالحة." } else status = "تعذر تحميل الحسابات التي تتابعها (${result.status})."
-                            }
-                        }
+                    IconButton(onClick = { val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("profile", "@${username.ifBlank { "username" }}")); status = "تم نسخ اسم المستخدم، شاركه ليتوصلك المتابعات." }) {
+                        Icon(Icons.Default.Share, uiText(language, "مشاركة الملف", "Share profile", "پرۆفایل بڵاو بکە"), tint = MaterialTheme.colorScheme.primary)
+                    }
+                    IconButton(onClick = { onNavigate(Screen.SETTINGS) }) {
+                        Icon(Icons.Default.Settings, uiText(language, "الإعدادات", "Settings", "ڕێکخستنەکان"), tint = MaterialTheme.colorScheme.primary)
                     }
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(Modifier.size(118.dp).clickable(enabled = !loading) { avatarPicker.launch("image/*") }, contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxSize().background(Brush.sweepGradient(listOf(SouqPalette.Copper, SouqPalette.PetrolSoft, Color(0xFF6D28D9), SouqPalette.Copper)), CircleShape))
+                    Box(Modifier.fillMaxSize().padding(4.dp).background(MaterialTheme.colorScheme.surface, CircleShape))
+                    if (avatarPreviewUrl != null) AsyncImage(model=avatarPreviewUrl,contentDescription="صورة الملف الشخصي",modifier=Modifier.fillMaxSize().padding(6.dp).clip(CircleShape),contentScale=ContentScale.Crop)
+                    else Box(Modifier.fillMaxSize().padding(6.dp).clip(CircleShape).background(SouqPalette.Petrol.copy(alpha = 0.10f)),contentAlignment=Alignment.Center) { Icon(Icons.Default.Person, null, modifier=Modifier.size(44.dp), tint=SouqPalette.PetrolSoft) }
+                    Box(Modifier.align(Alignment.BottomEnd).size(28.dp).clip(CircleShape).background(SouqAccentGradient).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape), contentAlignment=Alignment.Center) { Icon(Icons.Default.AddAPhoto, null, modifier=Modifier.size(14.dp), tint=Color.White) }
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(displayName.ifBlank { username.ifBlank { "GLOBAL SOUQ" } }, style=MaterialTheme.typography.titleLarge, fontWeight=FontWeight.Bold, color=MaterialTheme.colorScheme.onSurface, maxLines=1, overflow=TextOverflow.Ellipsis)
+                        if (isMerchant) Icon(Icons.Default.Verified, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    }
+                    Text("@${username.ifBlank { "username" }}", color=SouqPalette.Muted, style=MaterialTheme.typography.bodyMedium, fontWeight=FontWeight.SemiBold)
+                    if (bio.isNotBlank()) Text(bio, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant, maxLines=3, textAlign = TextAlign.Center)
+                }
+                // شريط الإحصاءات: إعجابات / متابعون / يتابع، بأيقونات وفواصل، والمتابعون واليتابعون قابلان للفتح.
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)).padding(vertical = 12.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(SouqIcons.Heart, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text("$totalLikes", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Text(uiText(language, "إعجاب", "Likes", "پەسەند"), style = MaterialTheme.typography.labelSmall, color = SouqPalette.Muted)
+                    }
+                    Box(Modifier.width(1.dp).height(34.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.clickable(enabled = profileUserId.isNotBlank() && !loading) { profileTab = "followers"; loadOwnFollowList("followers") }) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Default.Person, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(profileFollowerCount, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Text(uiText(language, "متابعون", "Followers", "شوێنکەوتووان"), style = MaterialTheme.typography.labelSmall, color = SouqPalette.Muted)
+                    }
+                    Box(Modifier.width(1.dp).height(34.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.clickable(enabled = profileUserId.isNotBlank() && !loading) { profileTab = "following"; loadOwnFollowList("following") }) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Default.Group, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(profileFollowingCount, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        Text(uiText(language, "يتابع", "Following", "شوێنکەوتووانە"), style = MaterialTheme.typography.labelSmall, color = SouqPalette.Muted)
+                    }
+                }
+                // زر تعديل الملف الشخصي بعرض كامل بتدرج بنفسجي.
+                Box(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(16.dp)).background(SouqAccentGradient).clickable { editOpen = !editOpen }, contentAlignment = Alignment.Center) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(displayName.ifBlank { username.ifBlank { "GLOBAL SOUQ" } }, style=MaterialTheme.typography.titleMedium, fontWeight=FontWeight.Bold, color=MaterialTheme.colorScheme.onSurface, maxLines=1, overflow=TextOverflow.Ellipsis)
-                        if (isMerchant) Box(Modifier.clip(RoundedCornerShape(50)).background(SouqPalette.Copper.copy(alpha = 0.16f)).border(1.dp, SouqPalette.Copper.copy(alpha = 0.5f), RoundedCornerShape(50)).padding(horizontal = 8.dp, vertical = 2.dp)) {
-                            Text(uiText(language,"تاجر موثوق","Verified merchant","فرۆشیاری پشتڕاستکراو"), color=Color(0xFF8A6212), style=MaterialTheme.typography.labelSmall, fontWeight=FontWeight.Bold)
-                        }
+                        Icon(Icons.Default.Edit, null, Modifier.size(17.dp), tint = Color.White)
+                        Text(uiText(language, "تعديل الملف الشخصي", "Edit profile", "دەستکاریکردنی پرۆفایل"), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                     }
-                    Text("@${username.ifBlank { "username" }}", color=SouqPalette.Muted, style=MaterialTheme.typography.bodySmall, fontWeight=FontWeight.SemiBold)
-                    if (bio.isNotBlank()) Text(bio, style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurface, maxLines=4)
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick={ avatarPicker.launch("image/*") }, enabled=!loading, modifier=Modifier.weight(1f).height(44.dp), shape=RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.AddAPhoto, null, modifier=Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(uiText(language,"تغيير الصورة","Change photo","گۆڕینی وێنە"), fontWeight=FontWeight.SemiBold, style=MaterialTheme.typography.labelLarge)
-                    }
-                    OutlinedButton(onClick={ val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager; clipboard.setPrimaryClip(android.content.ClipData.newPlainText("profile", "@${username.ifBlank { "username" }}")); status = "تم نسخ اسم المستخدم، شاركه ليتوصلك المتابعات." }, modifier=Modifier.weight(1f).height(44.dp), shape=RoundedCornerShape(12.dp)) {
-                        Icon(Icons.Default.Share, null, modifier=Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text(uiText(language,"مشاركة الملف","Share profile","پرۆفایل بڵاو بکە"), fontWeight=FontWeight.SemiBold, style=MaterialTheme.typography.labelLarge)
+            }
+        }
+        // لافتة الحساب المميز: تفتح قسم الخدمات الذكية الحقيقي.
+        item {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(SouqBrandGradient).clickable { onNavigate(Screen.COMMERCE_TOOLS) }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(Icons.Default.WorkspacePremium, null, tint = Color(0xFFF5C542), modifier = Modifier.size(26.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(uiText(language, "حساب مميز", "Premium account", "هەژماری تایبەت"), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                    Text(uiText(language, "استكشف المميزات والخدمات الذكية", "Explore premium features and smart services", "کەشف بکە بۆ تایبەتمەندی و خزمەتگوزاری زیرەک"), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.labelSmall)
+                }
+                Row(Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(uiText(language, "عرض المميزات", "View features", "بینینی تایبەتمەندی"), color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                    Icon(Icons.Default.ChevronRight, null, Modifier.size(14.dp), tint = Color.White)
+                }
+            }
+        }
+        // شرائح الأقسام مع انتقال متحرك من قسم إلى قسم.
+        item {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    Triple("posts", uiText(language, "المنشورات", "Posts", "بابەتەکان"), Icons.Default.GridOn),
+                    Triple("followers", uiText(language, "المتابعون", "Followers", "شوێنکەوتووان"), Icons.Default.Person),
+                    Triple("following", uiText(language, "اليتابعون", "Following", "شوێنکەوتووانە"), Icons.Default.Group)
+                ).forEach { (key, label, icon) ->
+                    val selected = profileTab == key
+                    Row(Modifier.clip(RoundedCornerShape(50)).background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)).clickable {
+                        if (profileTab != key) {
+                            profileTab = key
+                            if (key != "posts" && ownFollowKind != key) loadOwnFollowList(key)
+                        }
+                    }.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(icon, null, Modifier.size(15.dp), tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(label, style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         }
         item {
-            val socialLinks = listOf("Instagram" to instagram, "TikTok" to tiktok, "Facebook" to facebook, "YouTube" to youtube, "Website" to website, (if (language == "en") "Other link" else "رابط إضافي") to otherLink).filter { it.second.isNotBlank() && ProfileSettingsValidation.isValidSocialUrl(it.second) }
-            if (socialLinks.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                socialLinks.forEach { (label, url) -> AssistChip(onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { status = "تعذر فتح الرابط الاجتماعي." } }, label = { Text(label) }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) }) }
-            }
-        }
-        ownPublicSnapshot?.let { snapshot ->
-            val ownPosts = snapshot.optJSONArray("posts") ?: JSONArray()
-            if (ownPosts.length() == 0) item {
-                ProfileGridEmpty(
-                    uiText(language,"لا منشورات بعد","No posts yet","هێشتا بابەت نییە"),
-                    uiText(language,"شارك أول منشور ليظهر هنا في شبكة ملفك الشخصي.","Share your first post and it will appear in your profile grid.","یەکەم بابەتت بڵاو بکەوە بۆ ئەوەی لێرە دەربکەوێت."),
-                    uiText(language,"إنشاء منشور","Create post","بابەتێک دروست بکە"),
-                    Icons.Default.CameraAlt
-                ) { onNavigate(Screen.SOCIAL) }
-            } else (0 until ownPosts.length()).chunked(3).forEach { rowIndexes ->
-                item(key = "own_posts_${rowIndexes.first()}") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        rowIndexes.forEach { index -> ProfilePostCell(ownPosts.optJSONObject(index) ?: JSONObject(), Modifier.weight(1f)) { onNavigate(Screen.SOCIAL) } }
-                        repeat(3 - rowIndexes.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
-        ownFollowList?.let { list -> item {
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { Text(ownFollowListTitle, Modifier.weight(1f), fontWeight = FontWeight.Bold); TextButton(onClick = { ownFollowList = null }) { Text("إغلاق") } }
-                    if (list.length() == 0) Text("لا توجد حسابات في هذه القائمة.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else (0 until list.length()).forEach { index ->
-                        val person = list.optJSONObject(index) ?: JSONObject()
-                        Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) { Text(souqCleanText(person.optString("display_name")).ifBlank { souqCleanText(person.optString("username")) }, fontWeight = FontWeight.Medium); Text("@${souqCleanText(person.optString("username"))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            TextButton(enabled = person.optString("username").isNotBlank() && !loading, onClick = { scope.launch {
-                                val targetUsername = person.optString("username").trim()
-                                loading = true
-                                try {
-                                    val result = withContext(Dispatchers.IO) { ApiClient.publicProfile(context, targetUsername) }
-                                    if (result.ok) {
-                                        publicProfile = JSONObject(result.body)
-                                        publicLookupUsername = targetUsername
-                                        val avatarPath = publicProfile?.optString("avatar_download_url").orEmpty()
-                                        val fallbackAvatar = publicProfile?.optString("avatar_url").orEmpty()
-                                        if (avatarPath.isNotBlank()) publicProfile?.put("_avatar_url", if (avatarPath.startsWith("https://")) avatarPath else ApiClient.baseUrl(context) + avatarPath)
-                                        else if (fallbackAvatar.startsWith("https://")) publicProfile?.put("_avatar_url", fallbackAvatar)
-                                        publicStatus = "تم تحميل صفحة @${targetUsername}."
-                                        ownFollowList = null
-                                    } else publicStatus = "الملف غير متاح أو خاص."
-                                } catch (_: Exception) { publicStatus = "تعذر فتح الملف الشخصي." }
-                                finally { loading = false }
-                            } }) { Text("عرض") }
+            AnimatedContent(targetState = profileTab, label = "profile-tabs", transitionSpec = {
+                val forward = targetState != "posts" && initialState == "posts" || (initialState == "followers" && targetState == "following")
+                val enter = slideInHorizontally(initialOffsetX = { w -> if (forward) w / 6 else -w / 6 }, animationSpec = tween(280)) + fadeIn(animationSpec = tween(240))
+                val exit = slideOutHorizontally(targetOffsetX = { w -> if (forward) -w / 8 else w / 8 }, animationSpec = tween(200)) + fadeOut(animationSpec = tween(160))
+                (enter togetherWith exit).using(SizeTransform(clip = false))
+            }) { tab ->
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    when (tab) {
+                        "posts" -> {
+                            val socialLinks = listOf("Instagram" to instagram, "TikTok" to tiktok, "Facebook" to facebook, "YouTube" to youtube, "Website" to website, (if (!SouqLanguages.isRtl(language)) "Other link" else "رابط إضافي") to otherLink).filter { it.second.isNotBlank() && ProfileSettingsValidation.isValidSocialUrl(it.second) }
+                            if (socialLinks.isNotEmpty()) Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                socialLinks.forEach { (label, url) -> AssistChip(onClick = { try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) { status = "تعذر فتح الرابط الاجتماعي." } }, label = { Text(label) }, leadingIcon = { Icon(Icons.Default.OpenInNew, null) }) }
+                            }
+                            if (ownPostsList.length() == 0) {
+                                ProfileGridEmpty(
+                                    uiText(language,"لا منشورات بعد","No posts yet","هێشتا بابەت نییە"),
+                                    uiText(language,"شارك أول منشور ليظهر هنا في شبكة ملفك الشخصي.","Share your first post and it will appear in your profile grid.","یەکەم بابەتت بڵاو بکەوە بۆ ئەوەی لێرە دەربکەوێت."),
+                                    uiText(language,"إنشاء منشور","Create post","بابەتێک دروست بکە"),
+                                    Icons.Default.CameraAlt
+                                ) { onNavigate(Screen.SOCIAL) }
+                            } else {
+                                (0 until ownPostsList.length()).chunked(3).forEach { rowIndexes ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        rowIndexes.forEach { index -> ProfilePostCell(ownPostsList.optJSONObject(index) ?: JSONObject(), Modifier.weight(1f)) { onNavigate(Screen.SOCIAL) } }
+                                        repeat(3 - rowIndexes.size) { Spacer(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                        }
+                        else -> {
+                            val list = ownFollowList
+                            if (list == null) {
+                                Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalArrangement = Arrangement.Center) { CircularProgressIndicator(Modifier.size(26.dp), strokeWidth = 2.5.dp, color = MaterialTheme.colorScheme.primary) }
+                            } else {
+                                Text(ownFollowListTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
+                                if (list.length() == 0) Text(uiText(language, "لا توجد حسابات في هذه القائمة.", "No accounts in this list.", "هیچ هەژمارێک لەم لیستەدا نییە."), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                else (0 until list.length()).forEach { index ->
+                                    val person = list.optJSONObject(index) ?: JSONObject()
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        SouqAvatarInitial(souqCleanText(person.optString("display_name")).ifBlank { souqCleanText(person.optString("username")).ifBlank { "S" } }, 40.dp)
+                                        Column(Modifier.weight(1f)) { Text(souqCleanText(person.optString("display_name")).ifBlank { souqCleanText(person.optString("username")) }, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium); Text("@${souqCleanText(person.optString("username"))}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                        TextButton(enabled = person.optString("username").isNotBlank() && !loading, onClick = { scope.launch {
+                                            val targetUsername = person.optString("username").trim()
+                                            loading = true
+                                            try {
+                                                val result = withContext(Dispatchers.IO) { ApiClient.publicProfile(context, targetUsername) }
+                                                if (result.ok) {
+                                                    publicProfile = JSONObject(result.body)
+                                                    publicLookupUsername = targetUsername
+                                                    val avatarPath = publicProfile?.optString("avatar_download_url").orEmpty()
+                                                    val fallbackAvatar = publicProfile?.optString("avatar_url").orEmpty()
+                                                    if (avatarPath.isNotBlank()) publicProfile?.put("_avatar_url", if (avatarPath.startsWith("https://")) avatarPath else ApiClient.baseUrl(context) + avatarPath)
+                                                    else if (fallbackAvatar.startsWith("https://")) publicProfile?.put("_avatar_url", fallbackAvatar)
+                                                    publicStatus = "تم تحميل صفحة @${targetUsername}."
+                                                    profileTab = "posts"
+                                                } else publicStatus = "الملف غير متاح أو خاص."
+                                            } catch (_: Exception) { publicStatus = "تعذر فتح الملف الشخصي." }
+                                            finally { loading = false }
+                                        } }) { Text(uiText(language, "عرض", "View", "بینین")) }
+                                    }
+                                    if (index < list.length() - 1) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                }
+                            }
                         }
                     }
                 }
             }
-        } }
+        }
         item { SouqSectionBar(title=uiText(language,"طلبات المتابعة","Follow requests","داواکارییەکانی شوێنکەوتن"), subtitle=uiText(language,"راجع الحسابات التي تريد متابعة ملفك الخاص.","Review accounts that want to follow you.","پێداچوونەوە بۆ ئەو هەژمانەی دەتەوێت شوێنت بکەون.")) }
         item {
             Card(
@@ -338,8 +427,8 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
                 }
             }
         }
-        item { SouqSectionBar(title=uiText(language,"تعديل الهوية","Edit your identity","دەستکاریکردنی ناسنامە"), subtitle=uiText(language,"اسمك وصورتك ومكانك كما يراها الآخرون.","Your name, photo and location as others see them.","ناو و وێنە و شوێنت وەک ئەوانی تر دەیبینن.")) }
-        item {
+        if (editOpen) item { SouqSectionBar(title=uiText(language,"تعديل الهوية","Edit your identity","دەستکاریکردنی ناسنامە"), subtitle=uiText(language,"اسمك وصورتك ومكانك كما يراها الآخرون.","Your name, photo and location as others see them.","ناو و وێنە و شوێنت وەک ئەوانی تر دەیبینن.")) }
+        if (editOpen) item {
             Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(22.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), elevation=CardDefaults.cardElevation(defaultElevation=1.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(username,{username=it},label={Text(uiText(language,"اسم المستخدم","Username","ناوی بەکارهێنەر"))},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.AlternateEmail,null)})
@@ -351,8 +440,8 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
                 }
             }
         }
-        item { SouqSectionBar(title=uiText(language,"روابط الحسابات","Social links","بەستەرە کۆمەڵایەتییەکان"), subtitle=uiText(language,"اربط حساباتك ليظهر زر متابعة واحد في ملفك.","Link your accounts so one button shows on your profile.","هەژمەکانت ببەستەوە بۆ ئەوەی دوگمەیەک لە پرۆفایلت دەربکەوێت.")) }
-        item {
+        if (editOpen) item { SouqSectionBar(title=uiText(language,"روابط الحسابات","Social links","بەستەرە کۆمەڵایەتییەکان"), subtitle=uiText(language,"اربط حساباتك ليظهر زر متابعة واحد في ملفك.","Link your accounts so one button shows on your profile.","هەژمەکانت ببەستەوە بۆ ئەوەی دوگمەیەک لە پرۆفایلت دەربکەوێت.")) }
+        if (editOpen) item {
             Card(Modifier.fillMaxWidth(), shape=RoundedCornerShape(22.dp), colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), elevation=CardDefaults.cardElevation(defaultElevation=1.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(instagram,{instagram=it},label={Text("Instagram URL")},modifier=Modifier.fillMaxWidth(),shape=RoundedCornerShape(14.dp),singleLine=true,leadingIcon={Icon(Icons.Default.PhotoCamera,null)})
@@ -365,7 +454,7 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
                 }
             }
         }
-        item { Button(enabled=!loading && ProfileSettingsValidation.isValidUsername(username) && ProfileSettingsValidation.isValidDisplayName(displayName) && (birthDate.isBlank() || birthDate.length==10) && ProfileSettingsValidation.isValidBio(bio),onClick={
+        if (editOpen) item { Button(enabled=!loading && ProfileSettingsValidation.isValidUsername(username) && ProfileSettingsValidation.isValidDisplayName(displayName) && (birthDate.isBlank() || birthDate.length==10) && ProfileSettingsValidation.isValidBio(bio),onClick={
             val linkValues = listOf("instagram" to instagram,"tiktok" to tiktok,"facebook" to facebook,"youtube" to youtube,"website" to website,"other" to otherLink)
             val invalidLink = linkValues.firstOrNull { (_, value) -> value.isNotBlank() && !ProfileSettingsValidation.isValidSocialUrl(value) }
             if (invalidLink != null) { status = "الرابط ${invalidLink.first} غير صالح. استخدم رابط HTTPS كاملاً بدون مسافات." }
@@ -436,6 +525,7 @@ internal fun ProfileScreen(language: String, isMerchant: Boolean, onNavigate: (S
             item { Text("المنشورات العامة",fontWeight=FontWeight.Bold); val posts=p.optJSONArray("posts") ?: JSONArray(); if(posts.length()==0) Text("لا توجد منشورات عامة.") else (0 until posts.length()).forEach { i -> val post=posts.optJSONObject(i) ?: JSONObject(); Column(Modifier.fillMaxWidth().padding(vertical=6.dp)) { Text(souqCleanText(post.optString("body"))); val media=post.optJSONArray("media") ?: JSONArray(); (0 until media.length()).forEach { mediaIndex -> SocialMediaImage(media.optString(mediaIndex)) } } } }
         item { Text(publicStatus,style=MaterialTheme.typography.bodySmall) }
         item { Text(status,style=MaterialTheme.typography.bodySmall) }
+        }
     }
 }
 

@@ -754,8 +754,24 @@ object ApiClient {
                 val file = File(folder, "attachment_${System.currentTimeMillis()}$suffix")
                 val body = response.body ?: return null
                 if (body.contentLength() > 25L * 1024 * 1024) return null
-                val bytes = body.byteStream().use { readLimited(it) }
-                file.writeBytes(bytes)
+                // Stream straight to disk with a hard cap: a large or lying
+                // response can never fill the device's memory.
+                var written = 0L
+                val buf = ByteArray(64 * 1024)
+                file.outputStream().use { out ->
+                    val input = body.byteStream()
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n == -1) break
+                        written += n
+                        if (written > 25L * 1024 * 1024) {
+                            out.close()
+                            file.delete()
+                            return null
+                        }
+                        out.write(buf, 0, n)
+                    }
+                }
                 file
             }
         } catch (_: Exception) { null }
@@ -827,7 +843,12 @@ object ApiClient {
     fun clearLocalSession(context: Context? = null) {
         sessionCookie = null
         currentUserIdValue = null
-        if (context != null) wipePersistedSession(context)
+        if (context != null) {
+            wipePersistedSession(context)
+            // The local database caches server data only, but it belongs to the signed-in
+            // account: wipe it on sign-out so one account never sees another's cache.
+            SouqLocalStore.clearAll(context)
+        }
     }
 
     private fun readLimited(input: InputStream, maxBytes: Int = 25 * 1024 * 1024): ByteArray {

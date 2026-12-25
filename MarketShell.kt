@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -75,7 +76,8 @@ internal fun createChatAudioRecorder(context: android.content.Context): MediaRec
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) -> Unit, onBack: () -> Unit, onLogout: () -> Unit, onLanguage: (String) -> Unit, darkMode: Boolean, onDarkModeChange: (Boolean) -> Unit) {
-    val tabs = listOf(Screen.HOME, Screen.STORES, Screen.CHATS, Screen.PROFILE)
+    // Right-to-left visual order: profile, chats, [+], market, home — like the new reference design.
+    val tabs = listOf(Screen.PROFILE, Screen.CHATS, Screen.STORES, Screen.HOME)
     var isMerchant by remember { mutableStateOf(false) }
     var menuExpanded by remember { mutableStateOf(false) }
     var tabResetKey by remember { mutableStateOf(0) }
@@ -95,14 +97,18 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
         }
     }
     Scaffold(bottomBar = {
-        SouqBottomBar(tabs.map { item ->
-            SouqNavItem(
-                label = when (language) { "en" -> item.labelEn; "ku" -> item.labelKu; else -> item.labelAr },
-                icon = souqIconFor(item),
-                selected = screen == item,
-                onClick = { if (screen != item) onNavigate(item) else tabResetKey++ }
-            )
-        })
+        SouqBottomBar(
+            items = tabs.map { item ->
+                SouqNavItem(
+                    label = when (language) { "en" -> item.labelEn; "ku" -> item.labelKu; "ar" -> item.labelAr; else -> item.labelEn },
+                    icon = souqIconFor(item),
+                    selected = screen == item,
+                    onClick = { if (screen != item) onNavigate(item) else tabResetKey++ }
+                )
+            },
+            centerAction = { onNavigate(Screen.SOCIAL) },
+            centerLabel = uiText(language, "إنشاء", "Create", "دروستکردن")
+        )
     }) { padding ->
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
@@ -131,9 +137,18 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                     if (result.ok) {
                         val parsed = JSONArray(result.body)
                         chatNotifications = parsed
+                        // Keep the local database copy fresh for offline viewing.
+                        if (parsed.length() > 0) SouqLocalStore.saveList(context, SouqLocalStore.TABLE_NOTIFICATIONS, parsed)
                         notificationStatus = ""
-                    } else if (showFailure) {
-                        notificationStatus = "تعذر تحديث الإشعارات (${result.status})."
+                    } else {
+                        // No connection: serve the last saved copy from the local database.
+                        if (chatNotifications.length() == 0) {
+                            val cached = SouqLocalStore.loadList(context, SouqLocalStore.TABLE_NOTIFICATIONS)
+                            if (cached.length() > 0) { chatNotifications = cached; notificationStatus = "عرض نسخة محفوظة من الإشعارات (لا يوجد اتصال)." }
+                            else if (showFailure) notificationStatus = uiText(language, "تعذر تحديث الإشعارات (${result.status}).", "Could not update notifications (${result.status}).", "نوێکردنەوەی ئاگادارکردنەوەکان سەرکەوتوو نەبوو (${result.status}).")
+                        } else if (showFailure) {
+                            notificationStatus = uiText(language, "تعذر تحديث الإشعارات (${result.status}).", "Could not update notifications (${result.status}).", "نوێکردنەوەی ئاگادارکردنەوەکان سەرکەوتوو نەبوو (${result.status}).")
+                        }
                     }
                 } catch (_: Exception) {
                     if (showFailure) notificationStatus = "تعذر قراءة الإشعارات من الخادم."
@@ -145,14 +160,14 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
         suspend fun markNotificationReadSafely(notification: JSONObject) {
             val notificationId = notification.optString("id").takeIf { it.isNotBlank() && it != "null" }
             if (notificationId == null) {
-                notificationStatus = "تعذر تحديد الإشعار: المعرّف غير صالح."
+                notificationStatus = uiText(language, "تعذر تحديد الإشعار: المعرّف غير صالح.", "Could not identify the notification: invalid id.", "ناتوانرێت ئاگادارکردنەوە دیاری بکرێت: ناسنامە دروست نییە.")
                 return
             }
             if (!notificationsMarkingIds.add(notificationId)) return
             try {
                 val marked = withContext(Dispatchers.IO) { ApiClient.markNotificationRead(context, notificationId) }
                 if (!marked.ok) {
-                    notificationStatus = "تعذر تحديد الإشعار كمقروء (${marked.status})."
+                    notificationStatus = uiText(language, "تعذر تحديد الإشعار كمقروء (${marked.status}).", "Could not mark the notification as read (${marked.status}).", "ناتوانرێت ئاگادارکردنەوە وەک خوێندراو دیاری بکرێت (${marked.status}).")
                     return
                 }
                 val accepted = try { JSONObject(marked.body).optBoolean("success") } catch (_: Exception) { false }
@@ -207,6 +222,8 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
         var editingMessageId by remember { mutableStateOf<String?>(null) }
         var editingDraft by remember { mutableStateOf("") }
         var selectedConversationId by remember { mutableStateOf<String?>(null) }
+        var chatSearchQuery by remember { mutableStateOf("") }
+        var chatListFilter by remember { mutableStateOf("all") } // all | unread
         var chatTargetUserId by remember { mutableStateOf<String?>(null) }
         var chatUserBlocked by remember { mutableStateOf(false) }
         var messageDraft by remember { mutableStateOf("") }
@@ -229,9 +246,9 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                     try {
                         val media = JSONObject(uploaded.body)
                         val sent = withContext(Dispatchers.IO) { ApiClient.sendMessage(context, conversationId, "", media.getString("url"), media.getString("message_kind"), media.getString("mime_type"), media.getLong("size_bytes"), replyTargetId) }
-                        if (sent.ok) { replyTargetId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body); apiMessage = "تم إرسال المرفق" } else apiMessage = "فشل إرسال المرفق: ${sent.errorText(language)}"
+                        if (sent.ok) { replyTargetId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body); apiMessage = uiText(language, "تم إرسال المرفق", "Attachment sent", "هاوپێچەکە نێردرا") } else apiMessage = uiText(language, "فشل إرسال المرفق: ${sent.errorText(language)}", "Failed to send attachment: ${sent.errorText(language)}", "ناردنی هاوپێچ سەرکەوتوو نەبوو: ${sent.errorText(language)}")
                     } catch (error: Exception) { apiMessage = "استجابة رفع غير صالحة" }
-                } else apiMessage = "فشل رفع الملف: ${uploaded.errorText(language)}"
+                } else apiMessage = uiText(language, "فشل رفع الملف: ${uploaded.errorText(language)}", "Failed to upload file: ${uploaded.errorText(language)}", "بارکردنی فایل سەرکەوتوو نەبوو: ${uploaded.errorText(language)}")
             }
         }
         val audioPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -248,8 +265,8 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                     activeRecorder.setAudioEncodingBitRate(96000)
                     activeRecorder.setOutputFile(file.absolutePath)
                     activeRecorder.prepare(); activeRecorder.start()
-                    voiceRecorder = activeRecorder; voiceFile = file; isRecordingVoice = true; apiMessage = "جارٍ تسجيل الرسالة الصوتية..."
-                } catch (error: Exception) { recorder?.release(); voiceRecorder = null; isRecordingVoice = false; apiMessage = "تعذر بدء التسجيل" }
+                    voiceRecorder = activeRecorder; voiceFile = file; isRecordingVoice = true; apiMessage = uiText(language, "جارٍ تسجيل الرسالة الصوتية...", "Recording voice message...", "تۆمارکردنی دەنگ دەستپێکردووە...")
+                } catch (error: Exception) { recorder?.release(); voiceRecorder = null; isRecordingVoice = false; apiMessage = uiText(language, "تعذر بدء التسجيل", "Could not start recording", "تۆمارکردن دەستپێ نەکرا") }
             } else apiMessage = "يجب السماح باستخدام الميكروفون لتسجيل رسالة صوتية"
         }
         fun startVoiceRecording() {
@@ -262,15 +279,15 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                     activeRecorder.setAudioSource(MediaRecorder.AudioSource.MIC); activeRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                     activeRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC); activeRecorder.setAudioSamplingRate(44100); activeRecorder.setAudioEncodingBitRate(96000)
                     activeRecorder.setOutputFile(file.absolutePath); activeRecorder.prepare(); activeRecorder.start()
-                    voiceRecorder = activeRecorder; voiceFile = file; isRecordingVoice = true; apiMessage = "جارٍ تسجيل الرسالة الصوتية..."
-                } catch (error: Exception) { recorder?.release(); voiceRecorder = null; isRecordingVoice = false; apiMessage = "تعذر بدء التسجيل" }
+                    voiceRecorder = activeRecorder; voiceFile = file; isRecordingVoice = true; apiMessage = uiText(language, "جارٍ تسجيل الرسالة الصوتية...", "Recording voice message...", "تۆمارکردنی دەنگ دەستپێکردووە...")
+                } catch (error: Exception) { recorder?.release(); voiceRecorder = null; isRecordingVoice = false; apiMessage = uiText(language, "تعذر بدء التسجيل", "Could not start recording", "تۆمارکردن دەستپێ نەکرا") }
             } else audioPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
         fun stopAndSendVoice() {
             val conversationId = selectedConversationId ?: return
             val file = voiceFile ?: return
             var recordingValid = true
-            try { voiceRecorder?.stop() } catch (_: Exception) { recordingValid = false; apiMessage = "التسجيل قصير جداً أو تعذر حفظه" }
+            try { voiceRecorder?.stop() } catch (_: Exception) { recordingValid = false; apiMessage = uiText(language, "التسجيل قصير جداً أو تعذر حفظه", "Recording too short or could not be saved", "تۆمارکردن زۆر کورتە یان پاشەکەوت نەکرا") }
             voiceRecorder?.release(); voiceRecorder = null; isRecordingVoice = false; voiceFile = null
             if (!recordingValid) { file.delete(); return }
             scope.launch {
@@ -279,9 +296,9 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                     try {
                         val media = JSONObject(uploaded.body)
                         val sent = withContext(Dispatchers.IO) { ApiClient.sendMessage(context, conversationId, "", media.getString("url"), "audio", "audio/mp4", media.getLong("size_bytes"), replyTargetId) }
-                        if (sent.ok) { replyTargetId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body); apiMessage = "تم إرسال الرسالة الصوتية" } else apiMessage = "فشل إرسال الرسالة الصوتية"
+                        if (sent.ok) { replyTargetId = null; val refreshed = withContext(Dispatchers.IO) { ApiClient.messages(context, conversationId) }; if (refreshed.ok) chatMessages = JSONArray(refreshed.body); apiMessage = uiText(language, "تم إرسال الرسالة الصوتية", "Voice message sent", "پەیامی دەنگی نێردرا") } else apiMessage = uiText(language, "فشل إرسال الرسالة الصوتية", "Failed to send voice message", "ناردنی پەیامی دەنگی سەرکەوتوو نەبوو")
                     } catch (_: Exception) { apiMessage = "استجابة رفع الصوت غير صالحة" }
-                } else apiMessage = "فشل رفع الرسالة الصوتية: ${uploaded.errorText(language)}"
+                } else apiMessage = uiText(language, "فشل رفع الرسالة الصوتية: ${uploaded.errorText(language)}", "Failed to upload voice message: ${uploaded.errorText(language)}", "بارکردنی پەیامی دەنگی سەرکەوتوو نەبوو: ${uploaded.errorText(language)}")
                 file.delete()
             }
         }
@@ -293,8 +310,19 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                 val result = withContext(Dispatchers.IO) {
                     if (conversationId == null) ApiClient.conversations(context) else ApiClient.messages(context, conversationId)
                 }
-                apiMessage = if (result.ok) "متصل بالخادم" else "تعذر الاتصال (${result.status}): ${result.errorText(language)}"
-                if (result.ok) try { if (conversationId == null) chatList = JSONArray(result.body) else chatMessages = JSONArray(result.body) } catch (_: Exception) { apiMessage = "استجابة المحادثات غير صالحة" }
+                apiMessage = if (result.ok) uiText(language, "متصل بالخادم", "Connected to server", "پەیوەست بە سێرڤەر") else uiText(language, "تعذر الاتصال (${result.status}): ${result.errorText(language)}", "Connection failed (${result.status}): ${result.errorText(language)}", "پەیوەندی نەکرا (${result.status}): ${result.errorText(language)}")
+                if (result.ok) try {
+                    if (conversationId == null) {
+                        chatList = JSONArray(result.body)
+                        // Refresh the local database copy of conversations for offline use.
+                        if (chatList.length() > 0) SouqLocalStore.saveList(context, SouqLocalStore.TABLE_CONVERSATIONS, chatList)
+                    } else chatMessages = JSONArray(result.body)
+                } catch (_: Exception) { apiMessage = "استجابة المحادثات غير صالحة" }
+                else if (conversationId == null && chatList.length() == 0) {
+                    // Offline: show the last saved conversations from the local database.
+                    val cached = withContext(Dispatchers.IO) { SouqLocalStore.loadList(context, SouqLocalStore.TABLE_CONVERSATIONS) }
+                    if (cached.length() > 0) { chatList = cached; apiMessage = "عرض نسخة محفوظة من المحادثات (لا يوجد اتصال)." }
+                }
                 if (conversationId != null) {
                     val presence = withContext(Dispatchers.IO) { ApiClient.chatPresence(context, conversationId) }
                     if (presence.ok) try { chatPresence = JSONArray(presence.body) } catch (_: Exception) { chatPresence = JSONArray() }
@@ -337,7 +365,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                         scope.launch {
                             val event = try { JSONObject(text) } catch (_: Exception) { null }
                             if (event?.optString("type") == "typing.changed") {
-                                if (event.optString("user_id") != ApiClient.currentUserId()) typingStatus = if (event.optBoolean("typing")) "الطرف الآخر يكتب الآن..." else ""
+                                if (event.optString("user_id") != ApiClient.currentUserId()) typingStatus = if (event.optBoolean("typing")) uiText(language, "الطرف الآخر يكتب الآن...", "The other side is typing...", "ئەوی تر دەنووسێت...") else ""
                                 return@launch
                             }
                             refreshJob?.cancel()
@@ -363,7 +391,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                 Row(Modifier.fillMaxWidth().padding(bottom=4.dp), horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
                     if (screen != Screen.HOME && screen !in tabs) {
                         Box(Modifier.size(42.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.primaryContainer).clickable { onBack() }, contentAlignment = Alignment.Center) {
-                            Icon(if (language != "en") Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.ArrowBack, contentDescription = uiText(language, "رجوع", "Back", "گەڕانەوە"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            Icon(if (SouqLanguages.isRtl(language)) Icons.AutoMirrored.Filled.ArrowForward else Icons.AutoMirrored.Filled.ArrowBack, contentDescription = uiText(language, "رجوع", "Back", "گەڕانەوە"), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                         }
                         Spacer(Modifier.width(8.dp))
                     }
@@ -378,7 +406,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                         dismissButton = { TextButton(onClick = { logoutConfirm = false }) { Text(uiText(language, "إلغاء", "Cancel", "هەڵوەشاندنەوە")) } }
                     )
                     if (menuExpanded) androidx.compose.ui.window.Dialog(onDismissRequest = { menuExpanded = false }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-                        val drawerIsRtl = language != "en"
+                        val drawerIsRtl = SouqLanguages.isRtl(language)
                         CompositionLocalProvider(LocalLayoutDirection provides if (drawerIsRtl) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                             Box(Modifier.fillMaxSize(), contentAlignment = if (drawerIsRtl) Alignment.CenterEnd else Alignment.CenterStart) {
                                 // Logical end maps to the drawer's inner edge in both RTL and LTR layouts.
@@ -415,6 +443,13 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                                         menuEntry(if (isMerchant) uiText(language,"إدارة المتجر","Store management","بەڕێوەبردنی فرۆشگا") else uiText(language,"افتح متجرك على GLOBAL SOUQ","Open your store","فرۆشگای خۆت بکەرەوە"),SouqIcons.Store,Screen.MERCHANT_STUDIO)
                                         if(isMerchant) menuEntry(uiText(language,"قسم الصيانة","Repair center","بەشی چاککردنەوە"),Icons.Default.Build,Screen.REPAIR_PARTS)
                                         HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                                        menuSection(uiText(language,"اللغة","Language","زمان"))
+                                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            SouqLanguages.all.forEach { langOption ->
+                                                FilterChip(selected = language == langOption.code, onClick = { onLanguage(langOption.code) }, label = { Text(langOption.label) })
+                                            }
+                                        }
+                                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
                                         NavigationDrawerItem(
                                             label = { Text(uiText(language, "تسجيل الخروج", "Sign out", "چوونەدەرەوە"), color = MaterialTheme.colorScheme.tertiary, fontWeight = FontWeight.Bold) },
                                             selected = false,
@@ -439,7 +474,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(horizontalAlignment = Alignment.End) {
                             Text("GLOBAL SOUQ", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
-                            Text(if(language=="en") "Shop · Connect · Share" else if(language=="ku") "بازرگانی · پەیوەندی · هاوبەشی" else "تسوّق · تواصل · شارك", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(if(SouqLanguages.isRtl(language)) (if(language=="ku") "بازرگانی · پەیوەندی · هاوبەشی" else "تسوّق · تواصل · شارك") else "Shop · Connect · Share", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Box(Modifier.size(40.dp).background(MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) { SouqBrandMark(Modifier.fillMaxSize().padding(7.dp)) }
                     }
@@ -448,14 +483,14 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
             if (chatReportDialogOpen) AlertDialog(
                 shape = RoundedCornerShape(28.dp),
                 onDismissRequest={chatReportDialogOpen=false},
-                title={Text("الإبلاغ عن الرسالة")},
+                title={Text(uiText(language, "الإبلاغ عن الرسالة", "Report message", "ڕاپۆرتکردنی پەیام"))},
                 text={ Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()), verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("حدد سبب البلاغ. لن يتم إشعار الطرف الآخر بهوية المُبلّغ.")
-                    val reasons=listOf("spam" to "رسائل مزعجة أو إعلانات متكررة", "harassment" to "تحرش أو مضايقة أو تنمّر", "fraud" to "احتيال أو طلب أموال مشبوه", "unsafe_content" to "تهديد أو محتوى غير آمن", "other" to "سبب آخر")
+                    Text(uiText(language, "حدد سبب البلاغ. لن يتم إشعار الطرف الآخر بهوية المُبلّغ.", "Choose a reason. The other side is never told who reported.", "هۆکاری ڕاپۆرت هەڵبژێرە. ناسنامەی ڕاپۆرتکەر بۆ ئەوی تر نانێردرێت."))
+                    val reasons=listOf("spam" to uiText(language, "رسائل مزعجة أو إعلانات متكررة", "Spam or repeated ads", "پەیامی بێزارکەر یان ڕیکلامی دووبارە"), "harassment" to uiText(language, "تحرش أو مضايقة أو تنمّر", "Harassment or bullying", "گوزارشت یان ئازاردن"), "fraud" to uiText(language, "احتيال أو طلب أموال مشبوه", "Fraud or suspicious money requests", "فێڵبازی یان داواکردنی پاری گومانلەبوو"), "unsafe_content" to uiText(language, "تهديد أو محتوى غير آمن", "Threats or unsafe content", "ھەڕەشە یان ناوەڕۆکی نەخۆپارێز"), "other" to uiText(language, "سبب آخر", "Other", "هۆکاری تر"))
                     reasons.forEach { (code,label) -> Row(Modifier.fillMaxWidth().clickable { chatReportReason=code },verticalAlignment=Alignment.CenterVertically) { RadioButton(selected=chatReportReason==code,onClick={chatReportReason=code});Text(label) } }
                     OutlinedTextField(value=chatReportDescription,onValueChange={chatReportDescription=it.take(1000)},modifier=Modifier.fillMaxWidth(),label={Text("تفاصيل إضافية (اختياري)")},minLines=2)
                 } },
-                confirmButton={TextButton(onClick={scope.launch { val conversationId=selectedConversationId; if(conversationId==null){chatReportDialogOpen=false;return@launch}; val result=withContext(Dispatchers.IO){ApiClient.reportChatMessage(context,conversationId,chatReportMessageId,chatReportReason,chatReportDescription)};chatReportDialogOpen=false;apiMessage=if(result.ok) "تم إرسال البلاغ إلى فريق المراجعة." else "تعذر إرسال البلاغ: ${result.errorText(language)}" }}){Text("إرسال البلاغ")}},
+                confirmButton={TextButton(onClick={scope.launch { val conversationId=selectedConversationId; if(conversationId==null){chatReportDialogOpen=false;return@launch}; val result=withContext(Dispatchers.IO){ApiClient.reportChatMessage(context,conversationId,chatReportMessageId,chatReportReason,chatReportDescription)};chatReportDialogOpen=false;apiMessage=if(result.ok) uiText(language, "تم إرسال البلاغ إلى فريق المراجعة.", "Report sent to the review team.", "ڕاپۆرت بۆ تیمی پێداچوونەوە نێردرا.") else uiText(language, "تعذر إرسال البلاغ: ${result.errorText(language)}", "Failed to send report: ${result.errorText(language)}", "ناردنی ڕاپۆرت سەرکەوتوو نەبوو: ${result.errorText(language)}") }}){Text(uiText(language, "إرسال البلاغ", "Send report", "ناردنی ڕاپۆرت"))}},
                 dismissButton={TextButton(onClick={chatReportDialogOpen=false}){Text("إلغاء")}}
             )
             if (notificationsOpen) AlertDialog(onDismissRequest = { notificationsOpen = false }, shape = RoundedCornerShape(28.dp), title = {
@@ -492,7 +527,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                 }
             }, confirmButton = { TextButton(onClick = { notificationsOpen = false }) { Text(uiText(language,"إغلاق","Close","داخستن")) } })
             Spacer(Modifier.height(12.dp))
-            val title = when (language) { "en" -> screen.labelEn; "ku" -> screen.labelKu; else -> screen.labelAr }
+            val title = when (language) { "en" -> screen.labelEn; "ku" -> screen.labelKu; "ar" -> screen.labelAr; else -> screen.labelEn }
             if (screen != Screen.HOME) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // Sub-screens already have the back button in the header above; only tabs need this one (AUDIT_REPORT #29).
                 if (screen in tabs) Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(MaterialTheme.colorScheme.surfaceVariant).clickable { onBack() }, contentAlignment = Alignment.Center) {
@@ -525,7 +560,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                 Screen.PRODUCTS -> SmartSearchExperience(language)
                 Screen.CHATS -> {
                     BackHandler(enabled = selectedConversationId != null) { selectedConversationId = null; chatMessages = JSONArray(); chatPresence = JSONArray(); chatTargetUserId = null }
-                    SouqSectionHeader("المحادثات", "تواصل مباشرة مع التجار والمشترين")
+                    SouqSectionHeader(uiText(language, "المحادثات", "Chats", "چات"), uiText(language, "تواصل مباشرة مع التجار والمشترين", "Talk directly with merchants and buyers", "پەیوەندی ڕاستەوخۆ لەگەڵ بازرگان و کڕیواران"))
                     if (apiMessage.isNotBlank()) Text(apiMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                     val unreadChatNotifications = (0 until chatNotifications.length()).mapNotNull { chatNotifications.optJSONObject(it) }.filter { it.optString("type") in setOf("new_message", "direct_message", "group_message") && (it.optString("read_at").isBlank() || it.optString("read_at") == "null") }
                     if (unreadChatNotifications.isNotEmpty()) {
@@ -585,65 +620,127 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                         }
                     }
                     if (selectedConversationId == null) {
-                        if (chatList.length() == 0) {
-                            // حالة فارغة بمعاينة محادثة حقيقية بدل أيقونة جافة
-                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
-                                Column(Modifier.fillMaxWidth(0.9f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                                        SouqAvatarInitial(uiText(language, "تاجر", "Seller", "فرۆشیار"), 34.dp)
-                                        Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                            Text(uiText(language, "مرحباً، هل المنتج متوفر؟", "Hi, is the product available?", "سڵاو، ئایا بەرهەم بەردەستە؟"), style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth()) {
-                                        Spacer(Modifier.weight(1f))
-                                        Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)).background(SouqBrandGradient).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                            Text(uiText(language, "أهلاً! نعم متوفر، وصل حديثاً", "Hello! Yes, it just arrived", "بەڵێ، بەردەستە و نوێ گەیشتووە"), style = MaterialTheme.typography.bodySmall, color = Color.White)
-                                        }
-                                    }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                                        SouqAvatarInitial(uiText(language, "تاجر", "Seller", "فرۆشیار"), 34.dp)
-                                        Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                            Text(uiText(language, "ممتاز، سأطلب الآن", "Great, I will order now", "باشە، ئێستا داوا دەکەم"), style = MaterialTheme.typography.bodySmall)
-                                        }
-                                    }
-                                }
-                                Text(uiText(language, "محادثات فورية مع التجار", "Instant chats with sellers", "گفتوگۆی خێرا لەگەڵ فرۆشیاران"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                Text(uiText(language, "اسأل عن المنتج، تفاوض على السعر، واتفق على التوصيل… كل شيء من داخل التطبيق", "Ask about the product, negotiate, and agree on delivery — all inside the app", "پرسیار لە بەرهەم بکە، نرخ قسە بکە، و گەیاندن ڕێکبخە… هەمووی لە ناو ئەپەکە"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    listOf(
-                                        uiText(language, "رسائل صوتية", "Voice messages", "نامەی دەنگی"),
-                                        uiText(language, "مرفقات", "Attachments", "هاوپێچ"),
-                                        uiText(language, "ردود سريعة", "Quick replies", "وەڵامی خێرا")
-                                    ).forEach { chip ->
-                                        Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                                            Text(chip, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
+                        // بحث + تصفية حقيقيان فوق القائمة: الكل / غير المقروءة، مع انتقال متحرك بين القسمين.
+                        OutlinedTextField(
+                            value = chatSearchQuery,
+                            onValueChange = { chatSearchQuery = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            singleLine = true,
+                            leadingIcon = { Icon(SouqIcons.Search, null, tint = MaterialTheme.colorScheme.primary) },
+                            placeholder = { Text(uiText(language, "ابحث في المحادثات…", "Search chats…", "گەڕان لە گفتوگۆکان…"), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        val allChats = (0 until chatList.length()).mapNotNull { chatList.optJSONObject(it) }
+                        val unreadTotal = allChats.count { it.optInt("unread_count", 0) > 0 }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(
+                                Triple("all", uiText(language, "الكل", "All", "هەموو"), allChats.size),
+                                Triple("unread", uiText(language, "غير المقروءة", "Unread", "نەخوێندراوە"), unreadTotal)
+                            ).forEach { (key, label, count) ->
+                                val selected = chatListFilter == key
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(50))
+                                        .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                                        .clickable { chatListFilter = key }
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    Text("$label  $count", style = MaterialTheme.typography.labelMedium, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(chatList.length()) { index ->
-                                val item = chatList.optJSONObject(index) ?: JSONObject()
-                                Card(Modifier.fillMaxWidth().clickable {
-                                    selectedConversationId = item.optString("conversation_id").takeIf { it.isNotBlank() }
-                                    val me = ApiClient.currentUserId()
-                                    chatTargetUserId = if (me == item.optString("buyer_user_id")) item.optString("store_owner_user_id").takeIf { it.isNotBlank() } else item.optString("buyer_user_id").takeIf { it.isNotBlank() }
-                                    chatUserBlocked = false
-                                }, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        Box {
-                                            SouqAvatarInitial(item.optString("store_name", "متجر"), 48.dp)
-                                            if (item.optInt("unread_count", 0) > 0) Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(RoundedCornerShape(50)).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, RoundedCornerShape(50)))
+                        Spacer(Modifier.height(8.dp))
+                        val shownChats = allChats
+                            .filter { item ->
+                                val query = chatSearchQuery.trim()
+                                (query.isBlank() || item.optString("store_name").contains(query, ignoreCase = true) || item.optString("subject").contains(query, ignoreCase = true)) &&
+                                    (chatListFilter == "all" || item.optInt("unread_count", 0) > 0)
+                            }
+                            .sortedByDescending { it.optInt("unread_count", 0) }
+                        AnimatedContent(targetState = chatListFilter to shownChats.isEmpty(), label = "chat-list-filter", transitionSpec = {
+                            val enter = fadeIn(animationSpec = tween(220)) + slideInHorizontally(initialOffsetX = { it / 8 }, animationSpec = tween(260))
+                            val exit = fadeOut(animationSpec = tween(160))
+                            (enter togetherWith exit).using(SizeTransform(clip = false))
+                        }) { (_, emptyResult) ->
+                            if (emptyResult) {
+                                if (chatList.length() == 0) {
+                                    // حالة فارغة بمعاينة محادثة حقيقية بدل أيقونة جافة
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp)) {
+                                        Column(Modifier.fillMaxWidth(0.9f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                                                SouqAvatarInitial(uiText(language, "تاجر", "Seller", "فرۆشیار"), 34.dp)
+                                                Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                    Text(uiText(language, "مرحباً، هل المنتج متوفر؟", "Hi, is the product available?", "سڵاو، ئایا بەرهەم بەردەستە؟"), style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom, modifier = Modifier.fillMaxWidth()) {
+                                                Spacer(Modifier.weight(1f))
+                                                Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)).background(SouqBrandGradient).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                    Text(uiText(language, "أهلاً! نعم متوفر، وصل حديثاً", "Hello! Yes, it just arrived", "بەڵێ، بەردەستە و نوێ گەیشتووە"), style = MaterialTheme.typography.bodySmall, color = Color.White)
+                                                }
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                                                SouqAvatarInitial(uiText(language, "تاجر", "Seller", "فرۆشیار"), 34.dp)
+                                                Box(Modifier.clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 4.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                                    Text(uiText(language, "ممتاز، سأطلب الآن", "Great, I will order now", "باشە، ئێستا داوا دەکەم"), style = MaterialTheme.typography.bodySmall)
+                                                }
+                                            }
                                         }
-                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                            Text(item.optString("store_name", "متجر"), fontWeight = FontWeight.Bold, maxLines = 1)
-                                            Text(item.optString("subject", "محادثة جديدة"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                        Text(uiText(language, "محادثات فورية مع التجار", "Instant chats with sellers", "گفتوگۆی خێرا لەگەڵ فرۆشیاران"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        Text(uiText(language, "اسأل عن المنتج، تفاوض على السعر، واتفق على التوصيل… كل شيء من داخل التطبيق", "Ask about the product, negotiate, and agree on delivery — all inside the app", "پرسیار لە بەرهەم بکە، نرخ قسە بکە، و گەیاندن ڕێکبخە… هەمووی لە ناو ئەپەکە"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            listOf(
+                                                uiText(language, "رسائل صوتية", "Voice messages", "نامەی دەنگی"),
+                                                uiText(language, "مرفقات", "Attachments", "هاوپێچ"),
+                                                uiText(language, "ردود سريعة", "Quick replies", "وەڵامی خێرا")
+                                            ).forEach { chip ->
+                                                Box(Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                                    Text(chip, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
                                         }
+                                    }
+                                } else {
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Icon(SouqIcons.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(34.dp))
+                                        Spacer(Modifier.height(8.dp))
+                                        Text(uiText(language, "لا محادثات مطابقة", "No matching chats", "هیچ گفتوگۆیەکی گونجاو نییە"), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            } else {
+                                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(shownChats.size) { index ->
+                                        val item = shownChats[index]
+                                        val chatTitle = item.optString("store_name").ifBlank { uiText(language, "متجر", "Store", "فرۆشگا") }
                                         val unreadCount = item.optInt("unread_count", 0)
-                                        if (unreadCount > 0) Box(Modifier.clip(RoundedCornerShape(50)).background(SouqPalette.Copper).padding(horizontal = 9.dp, vertical = 3.dp)) {
-                                            Text("$unreadCount", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                        val lastTimeRaw = item.optString("last_message_at").takeIf { it.isNotBlank() && it != "null" } ?: item.optString("created_at")
+                                        val lastTime = if (lastTimeRaw.isNotBlank() && lastTimeRaw != "null") formatIso(lastTimeRaw, if (lastTimeRaw.startsWith(java.time.LocalDate.now().toString())) "HH:mm" else "MM/dd") else ""
+                                        Card(Modifier.fillMaxWidth().clickable {
+                                            selectedConversationId = item.optString("conversation_id").takeIf { it.isNotBlank() }
+                                            val me = ApiClient.currentUserId()
+                                            chatTargetUserId = if (me == item.optString("buyer_user_id")) item.optString("store_owner_user_id").takeIf { it.isNotBlank() } else item.optString("buyer_user_id").takeIf { it.isNotBlank() }
+                                            chatUserBlocked = false
+                                        }, shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                                Box {
+                                                    Box(Modifier.size(52.dp).background(Brush.linearGradient(listOf(SouqPalette.Copper, Color(0xFF6D28D9))), CircleShape), contentAlignment = Alignment.Center) {
+                                                        Box(Modifier.fillMaxSize().padding(2.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                                                            SouqAvatarInitial(chatTitle, 48.dp)
+                                                        }
+                                                    }
+                                                    if (unreadCount > 0) Box(Modifier.align(Alignment.TopEnd).size(12.dp).clip(RoundedCornerShape(50)).background(SouqPalette.Copper).border(2.dp, MaterialTheme.colorScheme.surface, RoundedCornerShape(50)))
+                                                }
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                    Text(chatTitle, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                    Text(item.optString("subject", "محادثة جديدة"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                                }
+                                                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    if (lastTime.isNotBlank()) Text(lastTime, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    if (unreadCount > 0) Box(Modifier.clip(RoundedCornerShape(50)).background(SouqPalette.Copper).padding(horizontal = 9.dp, vertical = 3.dp)) {
+                                                        Text("$unreadCount", color = Color.White, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -735,7 +832,7 @@ internal fun MarketShell(screen: Screen, language: String, onNavigate: (Screen) 
                 Screen.ORDERS -> OrdersScreen(language, onNavigate)
                 Screen.PROFILE -> ProfileScreen(language, isMerchant, onNavigate)
                 Screen.MERCHANT_STUDIO -> MerchantStudioScreen(language)
-                Screen.REPAIR_PARTS -> SmartSearchExperience(language, if(language=="en") "mobile repair parts" else if(language=="ku") "پارچەکانی چاککردن" else "قطع صيانة الموبايل")
+                Screen.REPAIR_PARTS -> SmartSearchExperience(language, if(language=="ku") "پارچەکانی چاککردن" else if(language=="ar") "قطع صيانة الموبايل" else "mobile repair parts")
                 Screen.ADVANCED_SERVICES -> MarketplaceServicesScreen(language)
                 Screen.NOTIFICATIONS -> SouqEmptyState(Icons.Default.Notifications, uiText(language, "الإشعارات", "Notifications", "ئاگادارکردنەوەکان"), uiText(language, "افتح أيقونة الجرس بالأعلى لعرض نشاطك", "Tap the bell at the top to see your activity", "کرتە لە زەنگەکە بکە لە سەرەوە"))
                 Screen.SETTINGS -> SettingsScreen(language, isMerchant, onLanguage = onLanguage, darkMode = darkMode, onDarkModeChange = onDarkModeChange)

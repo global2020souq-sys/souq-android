@@ -41,7 +41,7 @@ internal enum class MerchantStudioSection(val title: String) { OVERVIEW("نظر�
 internal fun MerchantStudioScreen(language: String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val english = language == "en"
+    val english = language == "en" || !SouqLanguages.isRtl(language)
     var activeStudioSection by remember { mutableStateOf(MerchantStudioSection.OVERVIEW) }
     var activeMarketingTab by remember { mutableStateOf("coupons") }
     var stores by remember { mutableStateOf(JSONArray()) }
@@ -239,7 +239,7 @@ internal fun MerchantStudioScreen(language: String) {
             MerchantStudioSection.values().forEach { section -> Tab(selected = activeStudioSection == section, onClick = { activeStudioSection = section }, text = { Text(section.title, maxLines = 1) }) }
         }
         if (activeStudioSection == MerchantStudioSection.OPERATIONS) {
-            MerchantOperationsPanel(storeId = storeId, stores = stores, onStoresChanged = {
+            MerchantOperationsPanel(language = language, storeId = storeId, stores = stores, onStoresChanged = {
                 scope.launch {
                     val latest = withContext(Dispatchers.IO) { ApiClient.myStores(context) }
                     if (latest.ok) try {
@@ -282,18 +282,18 @@ internal fun MerchantStudioScreen(language: String) {
         if (activeStudioSection == MerchantStudioSection.OVERVIEW) {
         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
             Text("معاينة الملف التجاري العام", fontWeight = FontWeight.Bold)
-            Text("${if (storeProfile.optBoolean("merchant_badge")) "✓ تاجر معتمد" else "قيد اعتماد المتجر"} • ${if (storeProfile.optString("verification_status") == "verified") "حساب المتجر موثّق" else "غير موثّق"}")
+            Text("${if (storeProfile.optBoolean("merchant_badge")) "✓ ${uiText(language, "تاجر معتمد", "Verified merchant", "بازرگانی پشتڕاستکراو")}" else uiText(language, "قيد اعتماد المتجر", "Store approval pending", "چاوەڕوانی پەسەندکردنی فرۆشگا")} • ${if (storeProfile.optString("verification_status") == "verified") uiText(language, "حساب المتجر موثّق", "Store account verified", "هەژماری فرۆشگا پشتڕاستکراوە") else uiText(language, "غير موثّق", "Not verified", "پشتڕاستنەکراوە")}")
             Text(storeProfile.optString("description").takeIf { it.isNotBlank() && it != "null" } ?: "لا يوجد وصف منشور للمتجر.", style = MaterialTheme.typography.bodySmall)
-            Text("العنوان: ${storeProfile.optString("address").takeIf { it.isNotBlank() && it != "null" } ?: "غير محدد"}", style = MaterialTheme.typography.bodySmall)
-            Text("التواصل: ${storeProfile.optString("contact_phone").takeIf { it.isNotBlank() && it != "null" } ?: "غير محدد"}", style = MaterialTheme.typography.bodySmall)
+            Text("${uiText(language, "العنوان", "Address", "ناونیشان")}: ${storeProfile.optString("address").takeIf { it.isNotBlank() && it != "null" } ?: uiText(language, "غير محدد", "Not set", "دیارکراوە")}", style = MaterialTheme.typography.bodySmall)
+            Text("${uiText(language, "التواصل", "Contact", "پەیوەندی")}: ${storeProfile.optString("contact_phone").takeIf { it.isNotBlank() && it != "null" } ?: uiText(language, "غير محدد", "Not set", "دیارکراوە")}", style = MaterialTheme.typography.bodySmall)
             val publicCategories = storeProfile.optJSONArray("categories") ?: JSONArray()
-            Text("التصنيفات: ${(0 until publicCategories.length()).joinToString("، ") { publicCategories.optString(it) }.ifBlank { "غير محددة" }}", style = MaterialTheme.typography.bodySmall)
+            Text("${uiText(language, "التصنيفات", "Categories", "پۆلەکان")}: ${(0 until publicCategories.length()).joinToString("، ") { publicCategories.optString(it) }.ifBlank { uiText(language, "غير محددة", "None", "نییە") }}", style = MaterialTheme.typography.bodySmall)
             val publicLinks = storeProfile.optJSONObject("social_links") ?: JSONObject()
             val visibleLinks = listOf("instagram", "tiktok", "facebook", "website").filter { publicLinks.optString(it).startsWith("https://") }
-            Text("روابط المتجر: ${visibleLinks.joinToString(" • ").ifBlank { "غير مضافة" }}", style = MaterialTheme.typography.bodySmall)
-            Text("${storeProfile.optLong("follower_count")} متابع • ${storeProfile.optLong("product_count")} منتج")
-            Text("${(storeProfile.optJSONArray("active_promotions") ?: JSONArray()).length()} عروض نشطة • ${(storeProfile.optJSONArray("active_coupons") ?: JSONArray()).length()} كوبونات متاحة")
-            Text("معرّف المتجر: $storeId", style = MaterialTheme.typography.bodySmall)
+            Text("${uiText(language, "روابط المتجر", "Store links", "بەستەرەکانی فرۆشگا")}: ${visibleLinks.joinToString(" • ").ifBlank { uiText(language, "غير مضافة", "None added", "زیاد نەکراوە") }}", style = MaterialTheme.typography.bodySmall)
+            Text("${storeProfile.optLong("follower_count")} ${uiText(language, "متابع", "followers", "شوێنکەوتوو")} • ${storeProfile.optLong("product_count")} ${uiText(language, "منتج", "products", "کاڵا")}")
+            Text("${(storeProfile.optJSONArray("active_promotions") ?: JSONArray()).length()} ${uiText(language, "عروض نشطة", "active promotions", "پێشنیاری چالاک")} • ${(storeProfile.optJSONArray("active_coupons") ?: JSONArray()).length()} ${uiText(language, "كوبونات متاحة", "available coupons", "کۆپۆنی بەردەست")}")
+            Text("${uiText(language, "معرّف المتجر", "Store ID", "ناسنامەی فرۆشگا")}: $storeId", style = MaterialTheme.typography.bodySmall)
         } }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(enabled = !busy && merchantPermissions.optBoolean("can_manage_profile"), onClick = { logoPicker.launch("image/*") }) { Text("رفع الشعار") }
@@ -303,7 +303,7 @@ internal fun MerchantStudioScreen(language: String) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
                     Text("تحليلات أداء المتجر", fontWeight = FontWeight.Bold)
-                    Text("الفترة: آخر $analyticsPeriodDays يوماً • البيانات من الخادم", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${uiText(language, "الفترة", "Period", "ماوە")}: ${uiText(language, "آخر", "last", "دوا")} $analyticsPeriodDays ${uiText(language, "يوماً • البيانات من الخادم", "days • data from the server", "ڕۆژ • زانیاری لە سێرڤەر")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 TextButton(enabled = !dashboardLoading, onClick = { refreshStore(storeId) }) { Text(if (dashboardLoading) "جارٍ التحديث…" else "تحديث") }
             }
@@ -339,7 +339,7 @@ internal fun MerchantStudioScreen(language: String) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("نمو الجمهور والتفاعل", fontWeight = FontWeight.SemiBold)
-                Text("متابعات جديدة خلال الفترة: ${dashboard.optLong("new_followers", dashboard.optLong("follower_growth")).coerceAtLeast(0)}")
+                Text("${uiText(language, "متابعات جديدة خلال الفترة", "New followers in the period", "شوێنکەوتووی نوێ لە ماوەدا")}: ${dashboard.optLong("new_followers", dashboard.optLong("follower_growth")).coerceAtLeast(0)}")
                 val engagement = dashboard.optJSONObject("engagement") ?: JSONObject()
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MerchantMetric("الإعجابات", engagement.optLong("likes").coerceAtLeast(0).toString(), Modifier.weight(1f))
@@ -350,9 +350,9 @@ internal fun MerchantStudioScreen(language: String) {
         }
         val topPosts = dashboard.optJSONArray("top_posts") ?: JSONArray()
         Text("أفضل المحتوى أداءً", fontWeight = FontWeight.Bold)
-        Text("يعرض المنشورات وReels فقط، مرتبة حسب إجمالي التفاعلات المسجلة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(uiText(language, "يعرض المنشورات وReels فقط، مرتبة حسب إجمالي التفاعلات المسجلة.", "Shows posts and Reels only, sorted by total recorded engagement.", "تەنها پۆست و Reels پیشان دەدات، بەپێی کۆی کارلێکە تۆمارکراوەکان ڕیزکراوە."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (topPosts.length() == 0) {
-            Text("لا توجد تفاعلات مسجلة على المنشورات أو Reels خلال هذه الفترة.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(uiText(language, "لا توجد تفاعلات مسجلة على المنشورات أو Reels خلال هذه الفترة.", "No recorded engagement on posts or Reels in this period.", "هیچ کارلێکێکی تۆمارکراو لەسەر پۆست یان Reels لەم ماوەدا نییە."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             (0 until minOf(topPosts.length(), 5)).forEach { idx ->
                 val item = topPosts.optJSONObject(idx) ?: JSONObject()
@@ -364,7 +364,7 @@ internal fun MerchantStudioScreen(language: String) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(10.dp)) {
                         Text(typeLabel, fontWeight = FontWeight.SemiBold)
-                        Text("${item.optLong("views").coerceAtLeast(0)} مشاهدة • ${item.optLong("likes").coerceAtLeast(0)} إعجاب • ${item.optLong("comments").coerceAtLeast(0)} تعليق • ${item.optLong("shares").coerceAtLeast(0)} مشاركة", style = MaterialTheme.typography.bodySmall)
+                        Text("${item.optLong("views").coerceAtLeast(0)} ${uiText(language, "مشاهدة", "views", "بینین")} • ${item.optLong("likes").coerceAtLeast(0)} ${uiText(language, "إعجاب", "likes", "بەدڵ")} • ${item.optLong("comments").coerceAtLeast(0)} ${uiText(language, "تعليق", "comments", "لێدوان")} • ${item.optLong("shares").coerceAtLeast(0)} ${uiText(language, "مشاركة", "shares", "هاوبەشی")}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -379,7 +379,7 @@ internal fun MerchantStudioScreen(language: String) {
             Card(Modifier.fillMaxWidth()) { Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(item.optString("title", "منتج بدون اسم"), fontWeight = FontWeight.SemiBold)
-                    Text("مشاهدات ${item.optLong("views").coerceAtLeast(0)} • مبيعات ${item.optLong("sold_quantity").coerceAtLeast(0)}", style = MaterialTheme.typography.bodySmall)
+                    Text("${uiText(language, "مشاهدات", "Views", "بینین")} ${item.optLong("views").coerceAtLeast(0)} • ${uiText(language, "مبيعات", "Sales", "فرۆشتن")} ${item.optLong("sold_quantity").coerceAtLeast(0)}", style = MaterialTheme.typography.bodySmall)
                 }
                 val pinnedCount = storeProfile.optJSONArray("featured_products")?.length() ?: 0
                 TextButton(enabled = !busy && merchantPermissions.optBoolean("can_edit_catalog") && productId.isNotBlank() && (isFeatured || pinnedCount < 12), onClick = {
@@ -395,7 +395,7 @@ internal fun MerchantStudioScreen(language: String) {
             } }
         }
         val featuredProducts = storeProfile.optJSONArray("featured_products") ?: JSONArray()
-        Text("المنتجات المثبتة في واجهة المتجر (${featuredProducts.length()}/12)", fontWeight = FontWeight.Bold)
+        Text("${uiText(language, "المنتجات المثبتة في واجهة المتجر", "Products featured on the storefront", "کاڵا دیارکراوەکان لە ڕووکاری فرۆشگا")} (${featuredProducts.length()}/12)", fontWeight = FontWeight.Bold)
         if (featuredProducts.length() == 0) Text("لم تثبّت منتجات بعد. يمكنك تمييز منتج من قائمة الأعلى أداءً.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         (0 until featuredProducts.length()).forEach { idx ->
             val item = featuredProducts.optJSONObject(idx) ?: JSONObject()
@@ -416,24 +416,24 @@ internal fun MerchantStudioScreen(language: String) {
         val topSelling = dashboard.optJSONArray("top_selling_products") ?: JSONArray()
         Text("الأكثر مبيعاً", fontWeight = FontWeight.Bold)
         if (topSelling.length() == 0) Text("لا توجد مبيعات مكتملة ضمن الفترة المحددة.", style = MaterialTheme.typography.bodySmall)
-        (0 until minOf(topSelling.length(), 5)).forEach { idx -> val item = topSelling.optJSONObject(idx) ?: JSONObject(); Text("${item.optString("title")} — ${item.optLong("sold_quantity")} قطعة") }
+        (0 until minOf(topSelling.length(), 5)).forEach { idx -> val item = topSelling.optJSONObject(idx) ?: JSONObject(); Text("${item.optString("title")} — ${item.optLong("sold_quantity")} ${uiText(language, "قطعة", "sold", "دانە")}") }
         } // OVERVIEW
         if (activeStudioSection == MerchantStudioSection.PROFILE) {
         HorizontalDivider()
         Text("الملف التجاري", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         Text("حدّث بيانات المتجر التي تظهر للعملاء. يتم التحقق من البيانات قبل إرسالها للخادم.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(storeName, { storeName = it }, Modifier.fillMaxWidth(), label = { Text("اسم النشاط التجاري") }, singleLine = true)
-        OutlinedTextField(storeDescription, { storeDescription = it }, Modifier.fillMaxWidth(), label = { Text("وصف المتجر") }, minLines = 2, supportingText = { Text("حتى 4000 حرف") })
+        OutlinedTextField(storeDescription, { storeDescription = it }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "وصف المتجر", "Store description", "وەسفی فرۆشگا")) }, minLines = 2, supportingText = { Text(uiText(language, "حتى 4000 حرف", "Up to 4000 characters", "تا 4000 پیت")) })
         OutlinedTextField(storeAddress, { storeAddress = it }, Modifier.fillMaxWidth(), label = { Text("عنوان المتجر") })
-        OutlinedTextField(latitudeText, { latitudeText = it.filter { c -> c.isDigit() || c == '.' || c == '-' } }, Modifier.fillMaxWidth(), label = { Text("خط العرض Latitude (اختياري)") }, singleLine = true)
-        OutlinedTextField(longitudeText, { longitudeText = it.filter { c -> c.isDigit() || c == '.' || c == '-' } }, Modifier.fillMaxWidth(), label = { Text("خط الطول Longitude (اختياري)") }, singleLine = true)
-        OutlinedTextField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(16) }, Modifier.fillMaxWidth(), label = { Text("رقم التواصل الدولي (+34600111222)") }, supportingText = { Text("صيغة E.164 مطلوبة من الخادم") }, singleLine = true)
-        OutlinedTextField(categoriesText, { categoriesText = it }, Modifier.fillMaxWidth(), label = { Text("التصنيفات، افصل بينها بفاصلة") }, supportingText = { Text("حتى 12 تصنيفاً، وكل تصنيف من 2 إلى 50 حرفاً") })
-        OutlinedTextField(instagram, { instagram = it.trim() }, Modifier.fillMaxWidth(), label = { Text("رابط Instagram (HTTPS)") }, singleLine = true)
-        OutlinedTextField(website, { website = it.trim() }, Modifier.fillMaxWidth(), label = { Text("رابط الموقع الإلكتروني (HTTPS)") }, singleLine = true)
-        OutlinedTextField(tiktok, { tiktok = it.trim() }, Modifier.fillMaxWidth(), label = { Text("رابط TikTok (HTTPS)") }, singleLine = true)
-        OutlinedTextField(facebook, { facebook = it.trim() }, Modifier.fillMaxWidth(), label = { Text("رابط Facebook (HTTPS)") }, singleLine = true)
-        OutlinedTextField(openingHoursText, { openingHoursText = it }, Modifier.fillMaxWidth(), label = { Text("أوقات العمل بصيغة JSON") }, minLines = 3, supportingText = { Text("يجب أن تكون كائن JSON صالحاً، وبحد أقصى 8KB") })
+        OutlinedTextField(latitudeText, { latitudeText = it.filter { c -> c.isDigit() || c == '.' || c == '-' } }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "خط العرض Latitude (اختياري)", "Latitude (optional)", "پانی Latitude (ئارەزوومەندانە))")) }, singleLine = true)
+        OutlinedTextField(longitudeText, { longitudeText = it.filter { c -> c.isDigit() || c == '.' || c == '-' } }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "خط الطول Longitude (اختياري)", "Longitude (optional)", "درێژی Longitude (ئارەزوومەندانە))")) }, singleLine = true)
+        OutlinedTextField(phone, { phone = it.filter { c -> c.isDigit() || c == '+' }.take(16) }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "رقم التواصل الدولي (+34600111222)", "International phone (+34600111222)", "ژمارەی نێودەوڵەتی (+34600111222)")) }, supportingText = { Text(uiText(language, "صيغة E.164 مطلوبة من الخادم", "E.164 format is required by the server", "شێوازی E.164 لە سێرڤەر داوا دەکرێت")) }, singleLine = true)
+        OutlinedTextField(categoriesText, { categoriesText = it }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "التصنيفات، افصل بينها بفاصلة", "Categories, separated by commas", "پۆلەکان، بە کۆما جیاکراوە")) }, supportingText = { Text(uiText(language, "حتى 12 تصنيفاً، وكل تصنيف من 2 إلى 50 حرفاً", "Up to 12 categories, each 2 to 50 characters", "تا 12 پۆل، هەر پۆلێک لە 2 بۆ 50 پیت")) })
+        OutlinedTextField(instagram, { instagram = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Instagram (HTTPS)") }, singleLine = true)
+        OutlinedTextField(website, { website = it.trim() }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "رابط الموقع الإلكتروني (HTTPS)", "Website URL (HTTPS)", "بەستەری ماڵپەڕ (HTTPS)")) }, singleLine = true)
+        OutlinedTextField(tiktok, { tiktok = it.trim() }, Modifier.fillMaxWidth(), label = { Text("TikTok (HTTPS)") }, singleLine = true)
+        OutlinedTextField(facebook, { facebook = it.trim() }, Modifier.fillMaxWidth(), label = { Text("Facebook (HTTPS)") }, singleLine = true)
+        OutlinedTextField(openingHoursText, { openingHoursText = it }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "أوقات العمل بصيغة JSON", "Opening hours as JSON", "کاتی کردنەوە بە شێوەی JSON")) }, minLines = 3, supportingText = { Text(uiText(language, "يجب أن تكون كائن JSON صالحاً، وبحد أقصى 8KB", "Must be a valid JSON object, up to 8KB", "دەبێت بژاردەیەکی JSON ی دروست بێت، تا 8KB")) })
         Button(enabled = !busy && merchantPermissions.optBoolean("can_manage_profile"), onClick = {
             scope.launch {
                 val invalid = when {
@@ -482,7 +482,7 @@ internal fun MerchantStudioScreen(language: String) {
             OutlinedButton(enabled = !busy && merchantPermissions.optBoolean("can_manage_profile"), onClick = { logoPicker.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("رفع شعار المتجر") }
             OutlinedButton(enabled = !busy && merchantPermissions.optBoolean("can_manage_profile"), onClick = { coverPicker.launch("image/*") }, modifier = Modifier.weight(1f)) { Text("رفع صورة الغلاف") }
         }
-        Text("حالة الصور: ${if (storeProfile.optString("logo_media_id").isNotBlank() && storeProfile.optString("logo_media_id") != "null") "الشعار مرفوع" else "لا يوجد شعار"} • ${if (storeProfile.optString("cover_media_id").isNotBlank() && storeProfile.optString("cover_media_id") != "null") "الغلاف مرفوع" else "لا توجد صورة غلاف"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("${uiText(language, "حالة الصور", "Media status", "دۆخی وێنەکان")}: ${if (storeProfile.optString("logo_media_id").isNotBlank() && storeProfile.optString("logo_media_id") != "null") uiText(language, "الشعار مرفوع", "Logo uploaded", "لۆگۆ بارکراوە") else uiText(language, "لا يوجد شعار", "No logo", "لۆگۆ نییە")} • ${if (storeProfile.optString("cover_media_id").isNotBlank() && storeProfile.optString("cover_media_id") != "null") uiText(language, "الغلاف مرفوع", "Cover uploaded", "بەرگ بارکراوە") else uiText(language, "لا توجد صورة غلاف", "No cover image", "وێنەی بەرگ نییە")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
         } // PROFILE
         if (activeStudioSection == MerchantStudioSection.CATALOG) {
@@ -490,7 +490,7 @@ internal fun MerchantStudioScreen(language: String) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Text("كتالوج المنتجات", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${merchantProducts.length()} من $merchantProductTotalCount منتج • يشمل النشط والمتوقف والمسودات والمؤرشف", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${merchantProducts.length()} ${uiText(language, "من", "of", "لە")} $merchantProductTotalCount ${uiText(language, "منتج • يشمل النشط والمتوقف والمسودات والمؤرشف", "products • active, paused, drafts and archived included", "کاڵا • چالاک، وەستاو، ڕەشنووس و ئەرشیڤ تێدایە")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             TextButton(enabled = !busy && !dashboardLoading, onClick = { refreshStore(storeId) }) { Text("تحديث القائمة") }
         }
@@ -512,7 +512,7 @@ internal fun MerchantStudioScreen(language: String) {
                         }
                         Text(when (productStatus) { "active" -> "نشط"; "paused" -> "متوقف"; "archived" -> "مؤرشف"; else -> "مسودة" }, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
                     }
-                    Text("السعر: ${if (price.has("amount_minor")) "${price.optLong("amount_minor") / 100.0} ${price.optString("currency_code")}" else "غير محدد"} • المخزون المتاح: ${inventory.optLong("quantity_available").coerceAtLeast(0)} • الوسائط: ${(item.optJSONArray("media") ?: JSONArray()).length()}", style = MaterialTheme.typography.bodySmall)
+                    Text("${uiText(language, "السعر", "Price", "نرخ")}: ${if (price.has("amount_minor")) "${price.optLong("amount_minor") / 100.0} ${price.optString("currency_code")}" else uiText(language, "غير محدد", "Not set", "دیارکراوە")} • ${uiText(language, "المخزون المتاح", "In stock", "کۆگای بەردەست")}: ${inventory.optLong("quantity_available").coerceAtLeast(0)} • ${uiText(language, "الوسائط", "Media", "میدیا")}: ${(item.optJSONArray("media") ?: JSONArray()).length()}", style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (merchantPermissions.optBoolean("can_edit_catalog")) TextButton(enabled = !busy && id.isNotBlank(), onClick = {
                             selectedProductId = id
@@ -581,16 +581,16 @@ internal fun MerchantStudioScreen(language: String) {
                 }
             }
         }
-        OutlinedTextField(productSku, { productSku = it }, Modifier.fillMaxWidth(), label = { Text("رمز SKU") }, enabled = selectedProductId.isBlank(), supportingText = { if (selectedProductId.isNotBlank()) Text("لا يدعم الخادم تغيير SKU بعد إنشاء المنتج") })
+        OutlinedTextField(productSku, { productSku = it }, Modifier.fillMaxWidth(), label = { Text("SKU") }, enabled = selectedProductId.isBlank(), supportingText = { if (selectedProductId.isNotBlank()) Text(uiText(language, "لا يدعم الخادم تغيير SKU بعد إنشاء المنتج", "The server does not support changing the SKU after the product is created", "سێرڤەر گۆڕینی SKU دوای دروستکردنی کاڵا پشتگیری ناکات")) })
         OutlinedTextField(productTitle, { productTitle = it }, Modifier.fillMaxWidth(), label = { Text("اسم المنتج") }, enabled = selectedProductId.isBlank() || merchantPermissions.optBoolean("can_edit_catalog"))
         OutlinedTextField(productDescription, { productDescription = it }, Modifier.fillMaxWidth(), label = { Text("وصف المنتج") }, minLines = 2, enabled = selectedProductId.isBlank() || merchantPermissions.optBoolean("can_edit_catalog"))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(selected = productType == "physical", enabled = false, onClick = {}, label = { Text("مادي") })
             FilterChip(selected = productType == "repair_part", enabled = false, onClick = {}, label = { Text("قطعة صيانة") })
         }
-        if (selectedProductId.isNotBlank()) Text("نوع المنتج وSKU ثابتان بعد الإنشاء في واجهة API الحالية.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (selectedProductId.isNotBlank()) Text(uiText(language, "نوع المنتج وSKU ثابتان بعد الإنشاء في واجهة API الحالية.", "Product type and SKU are fixed after creation in the current API.", "جۆری کاڵا و SKU دوای دروستکردن لە API ی ئێستا جێگیرن."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedTextField(productPrice, { productPrice = it }, Modifier.fillMaxWidth(), label = { Text("السعر (حتى منزلتين عشريتين)") }, enabled = selectedProductId.isBlank() || merchantPermissions.optBoolean("can_manage_prices"), singleLine = true)
-        OutlinedTextField(currency, { currency = it.uppercase().filter(Char::isLetter).take(3) }, Modifier.fillMaxWidth(), label = { Text("رمز العملة ISO (مثلاً EUR أو USD)") }, singleLine = true)
+        OutlinedTextField(currency, { currency = it.uppercase().filter(Char::isLetter).take(3) }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "رمز العملة ISO (مثلاً EUR أو USD)", "ISO currency code (e.g. EUR or USD)", "کۆدی دراوی ISO (بۆ نموونە EUR یان USD)")) }, singleLine = true)
         Button(enabled = !busy && merchantPermissions.optBoolean("can_edit_catalog") && isUuid(selectedCategoryId) && isValidMerchantProductTitle(productTitle) && isValidMerchantProductDescription(productDescription) && isValidMerchantProductType(productType) && ((selectedProductId.isNotBlank() && !merchantPermissions.optBoolean("can_manage_prices")) || (isValidMerchantProductPrice(productPrice) && isValidCurrencyCode(currency))) && (selectedProductId.isNotBlank() || (merchantPermissions.optBoolean("can_create_products") && isValidMerchantProductSku(productSku))), onClick = {
             scope.launch {
                 val canWritePrice = selectedProductId.isBlank() || merchantPermissions.optBoolean("can_manage_prices")
@@ -623,7 +623,7 @@ internal fun MerchantStudioScreen(language: String) {
             }
         }, modifier = Modifier.fillMaxWidth()) { Text(if (selectedProductId.isBlank()) "إنشاء المنتج" else "حفظ تعديلات المنتج") }
         if (selectedProductId.isNotBlank()) {
-            Text("معرّف المنتج: $selectedProductId", style = MaterialTheme.typography.bodySmall)
+            Text("${uiText(language, "معرّف المنتج", "Product ID", "ناسنامەی کاڵا")}: $selectedProductId", style = MaterialTheme.typography.bodySmall)
             if (merchantPermissions.optBoolean("can_edit_catalog")) OutlinedButton(enabled = !busy, onClick = { productMediaPicker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) { Text("إضافة صورة أو فيديو للمنتج") }
             if (merchantPermissions.optBoolean("can_manage_inventory") && productType != "service") {
             OutlinedTextField(stockDelta, { val next = it.filter { c -> c == '-' || c.isDigit() }.take(19); if (next != stockDelta) stockOperationKey = ""; stockDelta = next }, Modifier.fillMaxWidth(), label = { Text("تعديل المخزون (موجب للإضافة وسالب للتخفيض)") }, singleLine = true)
@@ -649,7 +649,7 @@ internal fun MerchantStudioScreen(language: String) {
         if (archiveTargetProductId.isNotBlank()) AlertDialog(
             onDismissRequest = { archiveTargetProductId = ""; archiveTargetProductTitle = "" },
             title = { Text("أرشفة المنتج؟") },
-            text = { Text("سيتم إخفاء «$archiveTargetProductTitle» من العرض العام، مع الاحتفاظ بسجله وبياناته.") },
+            text = { Text(uiText(language, "سيتم إخفاء «$archiveTargetProductTitle» من العرض العام، مع الاحتفاظ بسجله وبياناته.", "\"$archiveTargetProductTitle\" will be hidden from the public view, its record and data kept.", "\"$archiveTargetProductTitle\" لە ڕووکاری گشتی دەشاردرێتەوە، تۆمار و زانیارییەکانی دەمێنن.")) },
             confirmButton = { TextButton(enabled = !busy, onClick = {
                 val target = archiveTargetProductId
                 scope.launch {
@@ -687,8 +687,8 @@ internal fun MerchantStudioScreen(language: String) {
         OutlinedTextField(couponTitle, { couponTitle = it }, Modifier.fillMaxWidth(), label = { Text("اسم العرض") })
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(selected = couponType == "percent", onClick = { couponType = "percent" }, label = { Text("نسبة مئوية") }); FilterChip(selected = couponType == "fixed", onClick = { couponType = "fixed" }, label = { Text("مبلغ ثابت") }) }
         OutlinedTextField(couponValue, { couponValue = it.filter(Char::isDigit).take(9) }, Modifier.fillMaxWidth(), label = { Text(if (couponType == "percent") "نسبة الخصم (1–90%)" else "قيمة الخصم بأصغر وحدة للعملة (EUR: 500 = €5.00)") })
-        if (couponType == "fixed") Text("عملة المتجر: $currency", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(couponUsageLimit, { couponUsageLimit = it.filter(Char::isDigit).take(9) }, Modifier.fillMaxWidth(), label = { Text("حد الاستخدام الكلي (فارغ = بلا حد)") })
+        if (couponType == "fixed") Text("${uiText(language, "عملة المتجر", "Store currency", "دراوی فرۆشگا")}: $currency", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(couponUsageLimit, { couponUsageLimit = it.filter(Char::isDigit).take(9) }, Modifier.fillMaxWidth(), label = { Text(uiText(language, "حد الاستخدام الكلي (فارغ = بلا حد)", "Total usage limit (blank = unlimited)", "سنووری بەکارهێنانی گشتی (بەتاڵ = بێ سنوور)")) })
         SouqDateField(couponStartDate, { couponStartDate = it }, "بداية الصلاحية", Modifier.fillMaxWidth(), yearRange = java.time.Year.now().value..(java.time.Year.now().value + 10))
         SouqDateField(couponEndDate, { couponEndDate = it }, "نهاية الصلاحية", Modifier.fillMaxWidth(), yearRange = java.time.Year.now().value..(java.time.Year.now().value + 10))
         val couponDatesValid = runCatching { java.time.LocalDate.parse(couponStartDate).isBefore(java.time.LocalDate.parse(couponEndDate)) }.getOrDefault(false)
@@ -706,7 +706,7 @@ internal fun MerchantStudioScreen(language: String) {
             val c = coupons.optJSONObject(idx) ?: JSONObject()
             val discountLabel = if (c.optString("discount_type") == "percent") "${c.optLong("discount_value")}%" else "${c.optLong("discount_value")} ${c.optString("currency_code")} (minor)"
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text("${c.optString("code")} — ${c.optString("title")}", fontWeight = FontWeight.SemiBold); Text("$discountLabel • ${c.optString("status")} • الاستخدامات ${c.optLong("used_count")}${if (c.isNull("usage_limit")) "" else "/${c.optLong("usage_limit")}"}", style = MaterialTheme.typography.bodySmall); Text("${c.optString("starts_at").take(10)} → ${c.optString("ends_at").take(10)}", style = MaterialTheme.typography.labelSmall) }
+                Column(Modifier.weight(1f)) { Text("${c.optString("code")} — ${c.optString("title")}", fontWeight = FontWeight.SemiBold); Text("$discountLabel • ${c.optString("status")} • ${uiText(language, "الاستخدامات", "Uses", "بەکارهێنان")} ${c.optLong("used_count")}${if (c.isNull("usage_limit")) "" else "/${c.optLong("usage_limit")}"}", style = MaterialTheme.typography.bodySmall); Text("${c.optString("starts_at").take(10)} → ${c.optString("ends_at").take(10)}", style = MaterialTheme.typography.labelSmall) }
                 if (c.optString("status") != "expired") TextButton(onClick = { scope.launch { val next = if (c.optString("status") == "paused") "active" else "paused"; val r = runMerchantRequest { ApiClient.setMerchantCouponStatus(context, c.optString("id"), next) }; status = if (r.ok) "تم تحديث حالة الكوبون" else "تعذر تحديث الكوبون"; refreshStore(storeId) } }) { Text(if (c.optString("status") == "paused") "إعادة تفعيل" else "إيقاف") }
             }
         }
@@ -755,7 +755,7 @@ internal fun MerchantStudioScreen(language: String) {
         OutlinedTextField(customerTag, { customerTag = it.lowercase().filter { c -> c in 'a'..'z' || c in '0'..'9' || c == '_' || c == '-' }.take(40) }, Modifier.fillMaxWidth(), label = { Text("التصنيف (مثلاً vip)") })
         OutlinedTextField(customerTagNote, { customerTagNote = it.take(500) }, Modifier.fillMaxWidth(), label = { Text("ملاحظة عن العميل (اختياري)") })
         Button(enabled = !busy && customerId.isNotBlank() && customerTag.length >= 2, onClick = { scope.launch { busy = true; val r = runMerchantRequest { ApiClient.tagMerchantCustomer(context, storeId, customerId.trim(), customerTag, customerTagNote.trim()) }; busy = false; status = if (r.ok) "تم تصنيف العميل" else "تعذر تصنيف العميل: ${r.errorText(language)}"; if (r.ok) refreshStore(storeId) } }, modifier = Modifier.fillMaxWidth()) { Text("حفظ تصنيف العميل") }
-        (0 until customerTags.length()).forEach { idx -> val tag = customerTags.optJSONObject(idx) ?: JSONObject(); Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) { Text("@${tag.optString("username")} — ${tag.optString("tag")}", fontWeight = FontWeight.SemiBold); if (tag.optString("note").isNotBlank() && tag.optString("note") != "null") Text(tag.optString("note")); TextButton(onClick = { scope.launch { val r = runMerchantRequest { ApiClient.tagMerchantCustomer(context, storeId, tag.optString("customer_user_id"), tag.optString("tag"), tag.optString("note"), true) }; status = if (r.ok) "تم حذف التصنيف" else "تعذر حذف التصنيف"; if (r.ok) refreshStore(storeId) } }) { Text("إزالة التصنيف") } } } }
+        (0 until customerTags.length()).forEach { idx -> val tag = customerTags.optJSONObject(idx) ?: JSONObject(); Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(10.dp)) { Text("@${tag.optString("username")} — ${tag.optString("tag")}", fontWeight = FontWeight.SemiBold); if (tag.optString("note").isNotBlank() && tag.optString("note") != "null") Text(tag.optString("note")); TextButton(onClick = { scope.launch { val r = runMerchantRequest { ApiClient.tagMerchantCustomer(context, storeId, tag.optString("customer_user_id"), tag.optString("tag"), tag.optString("note"), true) }; status = if (r.ok) uiText(language, "تم حذف التصنيف", "Tag deleted", "پۆلەکە سڕایەوە") else uiText(language, "تعذر حذف التصنيف", "Could not delete the tag", "ناتوانرێت پۆلەکە بسڕێتەوە"); if (r.ok) refreshStore(storeId) } }) { Text(uiText(language, "إزالة التصنيف", "Remove tag", "لابردنی پۆل")) } } } }
         } // customers
         } // MARKETING
         if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.primary)

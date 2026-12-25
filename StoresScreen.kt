@@ -213,7 +213,7 @@ internal fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit
                             Text(store.optString("description"), maxLines = 2, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Icon(SouqIcons.Bag, null, Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
-                                Text("${store.optInt("product_count")} منتج", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                                Text("${store.optInt("product_count")} ${uiText(language, "منتج", "products", "کاڵا")}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
@@ -247,14 +247,14 @@ internal fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit
             if(reviewSummary.optInt("review_count")>0) {
                 Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.secondaryContainer)) {
                     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                        Text("⭐ ${reviewSummary.optString("overall")} / 5 • ${reviewSummary.optInt("review_count")} تقييم",fontWeight=FontWeight.Bold)
-                        Text("${reviewSummary.optInt("verified_count")} عملية شراء موثقة",style=MaterialTheme.typography.labelSmall)
-                        Text("جودة المنتج ${reviewSummary.optString("product_quality")} • مطابقة الوصف ${reviewSummary.optString("description_match")}",style=MaterialTheme.typography.bodySmall)
-                        Text("سرعة التوصيل ${reviewSummary.optString("delivery_speed")} • التعامل ${reviewSummary.optString("communication")} • ما بعد البيع ${reviewSummary.optString("after_sales")}",style=MaterialTheme.typography.bodySmall)
+                        Text("⭐ ${reviewSummary.optString("overall")} / 5 • ${reviewSummary.optInt("review_count")} ${uiText(language, "تقييم", "reviews", "هەڵسەنگاندن")}",fontWeight=FontWeight.Bold)
+                        Text("${reviewSummary.optInt("verified_count")} ${uiText(language, "عملية شراء موثقة", "verified purchases", "کڕینی پشتڕاستکراو")}",style=MaterialTheme.typography.labelSmall)
+                        Text("${uiText(language, "جودة المنتج", "Product quality", "جۆری کاڵا")} ${reviewSummary.optString("product_quality")} • ${uiText(language, "مطابقة الوصف", "Description match", "گونجانی وەسف")} ${reviewSummary.optString("description_match")}",style=MaterialTheme.typography.bodySmall)
+                        Text("${uiText(language, "سرعة التوصيل", "Delivery speed", "خێرایی گەیاندن")} ${reviewSummary.optString("delivery_speed")} • ${uiText(language, "التعامل", "Communication", "پەیوەندی")} ${reviewSummary.optString("communication")} • ${uiText(language, "ما بعد البيع", "After sales", "دوای فرۆشتن")} ${reviewSummary.optString("after_sales")}",style=MaterialTheme.typography.bodySmall)
                     }
                 }
                 val recentReviews=storeReviewData.optJSONArray("reviews")?:JSONArray()
-                (0 until minOf(recentReviews.length(),3)).forEach { reviewIndex -> val review=recentReviews.optJSONObject(reviewIndex)?:JSONObject(); Text("✓ شراء موثق • الجودة ${review.optInt("product_quality")}/5 • التوصيل ${review.optInt("delivery_speed")}/5",style=MaterialTheme.typography.labelSmall); if(review.optString("body").isNotBlank()&&review.optString("body")!="null") Text(review.optString("body"),style=MaterialTheme.typography.bodySmall) }
+                (0 until minOf(recentReviews.length(),3)).forEach { reviewIndex -> val review=recentReviews.optJSONObject(reviewIndex)?:JSONObject(); Text("✓ ${uiText(language, "شراء موثق", "Verified purchase", "کڕینی پشتڕاستکراو")} • ${uiText(language, "الجودة", "Quality", "جۆری")}: ${review.optInt("product_quality")}/5 • ${uiText(language, "التوصيل", "Delivery", "گەیاندن")}: ${review.optInt("delivery_speed")}/5",style=MaterialTheme.typography.labelSmall); if(review.optString("body").isNotBlank()&&review.optString("body")!="null") Text(review.optString("body"),style=MaterialTheme.typography.bodySmall) }
             } else Text("لا توجد تقييمات موثقة لهذا المتجر بعد.",style=MaterialTheme.typography.bodySmall)
 
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -265,8 +265,8 @@ internal fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit
                     }
                 }
             }
-            if (storeProfile.optString("contact_phone").isNotBlank() && storeProfile.optString("contact_phone") != "null") Text("التواصل: ${storeProfile.optString("contact_phone")}")
-            if (storeProfile.optString("address").isNotBlank() && storeProfile.optString("address") != "null") Text("العنوان: ${storeProfile.optString("address")}")
+            if (storeProfile.optString("contact_phone").isNotBlank() && storeProfile.optString("contact_phone") != "null") Text("${uiText(language, "التواصل", "Contact", "پەیوەندی")}: ${storeProfile.optString("contact_phone")}")
+            if (storeProfile.optString("address").isNotBlank() && storeProfile.optString("address") != "null") Text("${uiText(language, "العنوان", "Address", "ناونیشان")}: ${storeProfile.optString("address")}")
             Button(enabled = !busy && selectedStoreId.isNotBlank(), onClick = { scope.launch {
                 busy = true
                 try {
@@ -326,7 +326,7 @@ internal fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit
                     Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Column(Modifier.weight(1f)) {
                             Text(product.optString("title"), fontWeight = FontWeight.SemiBold, maxLines = 2)
-                            Text("المتوفر ${product.optLong("quantity_available")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${uiText(language, "المتوفر", "In stock", "بەردەست")}: ${product.optLong("quantity_available")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("${formatMinor(product.optLong("price_minor"))} ${product.optString("currency_code")}", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
                     }
@@ -356,7 +356,7 @@ internal fun StoreDirectoryScreen(language: String, onNavigate: (Screen) -> Unit
             onDismissRequest={storeReportOpen=false},
             title={Text("الإبلاغ عن المتجر")},
             text={Column(Modifier.heightIn(max=420.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Text("اختر سبب البلاغ. تتم مراجعة البلاغ من فريق GLOBAL SOUQ.")
+                Text(uiText(language, "اختر سبب البلاغ. تتم مراجعة البلاغ من فريق GLOBAL SOUQ.", "Choose a report reason. GLOBAL SOUQ's team reviews every report.", "هۆکاری ڕاپۆرت هەڵبژێرە. تیمی GLOBAL SOUQ ڕاپۆرتەکە دەپشکنێت."))
                 val reasons=listOf("fraud" to "احتيال أو محاولة سرقة", "fake_account" to "متجر وهمي أو هوية مزيفة", "counterfeit" to "بيع منتجات مقلدة", "prohibited_goods" to "عرض منتجات ممنوعة", "misleading_info" to "معلومات أو أسعار مضللة", "harassment" to "إساءة أو سلوك غير مهني", "unsafe_content" to "محتوى أو منتجات غير آمنة", "policy_violation" to "مخالفة سياسات المنصة", "other" to "سبب آخر")
                 reasons.forEach { (code,label) -> Row(Modifier.fillMaxWidth().clickable { storeReportReason=code },verticalAlignment=Alignment.CenterVertically) { RadioButton(selected=storeReportReason==code,onClick={storeReportReason=code});Text(label) } }
                 OutlinedTextField(value=storeReportDescription,onValueChange={storeReportDescription=it.take(1000)},modifier=Modifier.fillMaxWidth(),label={Text("تفاصيل إضافية (اختياري)")},minLines=2)

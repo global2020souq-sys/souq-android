@@ -27,7 +27,7 @@ import org.json.JSONObject
 internal fun SmartSearchExperience(language: String, initialQuery: String = "") {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val locale = when (language) { "en" -> "en"; "ku" -> "ku"; else -> "ar" }
+    val locale = when (language) { "en" -> "en"; "ku" -> "ku"; "ar" -> "ar"; else -> "en" }
     var query by remember(initialQuery) { mutableStateOf(initialQuery) }
     var minPrice by remember { mutableStateOf("") }
     var maxPrice by remember { mutableStateOf("") }

@@ -33,6 +33,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.LaunchedEffect
@@ -335,7 +337,7 @@ private fun SettingsInfoPage(
                                     Spacer(Modifier.width(10.dp))
                                     Column(Modifier.weight(1f)) {
                                         Text(souqCleanText(session.optString("device_name")).ifBlank { "جهاز غير معروف" }, fontWeight = FontWeight.SemiBold)
-                                        Text("آخر نشاط: ${souqCleanText(session.optString("last_seen_at")).replace("T", " ").take(19)}", style = MaterialTheme.typography.bodySmall)
+                                        Text("${uiText(language, "آخر نشاط", "Last active", "دوا چالاک")}: ${souqCleanText(session.optString("last_seen_at")).replace("T", " ").take(19)}", style = MaterialTheme.typography.bodySmall)
                                         if (current) Text("هذه الجلسة الحالية", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                                     }
                                     if (!current && id.isNotBlank()) TextButton(enabled = !loading, onClick = { revokeTarget = session }) { Text("إنهاء") }
@@ -365,7 +367,7 @@ private fun SettingsInfoPage(
                     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Tune, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("الأنشطة المفعّلة: $activeCount من 4", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        Text("${uiText(language, "الأنشطة المفعّلة", "Active sessions", "چالاکییە چالاکەکان")}: $activeCount ${uiText(language, "من 4", "of 4", "لە 4")}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                         Text(if (activeCount == 0) "الإشعارات صامتة" else if (activeCount == 4) "كل شيء مفعّل" else "مفعّل جزئياً", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
                 }
@@ -433,6 +435,8 @@ private fun SettingsInfoPage(
                         }, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.ContentCopy, null); Spacer(Modifier.width(8.dp)); Text("نسخ معلومات التشخيص") }
                     }
                 }
+                UpdateCheckCard(language)
+                ServerConnectionCard(language)
             }
             else -> Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -509,6 +513,7 @@ private fun SettingsDetailScreen(
     val prefs = remember { context.getSharedPreferences("gsq_settings", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     var expanded by remember { mutableStateOf(initialSection) }
+    var secureScreen by remember { mutableStateOf(SouqSecurity.secureScreenEnabled(context)) }
     var privateAccount by remember { mutableStateOf(prefs.getBoolean("privacy_private_account", false)) }
     var messageRequests by remember { mutableStateOf(prefs.getBoolean("message_requests", true)) }
     var activityStatus by remember { mutableStateOf(prefs.getBoolean("activity_status", true)) }
@@ -586,7 +591,7 @@ private fun SettingsDetailScreen(
                     val slug = item.optString("slug")
                     if (slug !in setOf("phones", "laptops", "repair-parts")) return@mapNotNull null
                     val names = item.optJSONObject("names")
-                    val label = names?.optString(language)?.takeIf { !it.isNullOrBlank() } ?: names?.optString("ar") ?: slug
+                    val label = names?.optString(language)?.takeIf { !it.isNullOrBlank() } ?: names?.optString("en") ?: names?.optString("ar") ?: slug
                     Triple(item.optString("id"), slug, label)
                 }
                 if (catalogCategories.isNotEmpty()) { productCategoryId = catalogCategories.first().first; productCategorySlug = catalogCategories.first().second }
@@ -788,12 +793,17 @@ private fun SettingsDetailScreen(
         }
         item {
             SettingsGroup("privacy", "خصوصية الحساب", "عام أو خاص", Icons.Default.Lock, expanded, ::toggleSection) {
+                SettingsSwitch("منع لقطات الشاشة والتسجيل", "يمنع التقاط شاشة التطبيق أو تسجيله بالفيديو، ويخفي معاينته من قائمة التطبيقات الأخيرة", secureScreen) {
+                    secureScreen = it
+                    SouqSecurity.setSecureScreen(context, it)
+                    (context as? android.app.Activity)?.let { activity -> SouqSecurity.applyFlagSecure(activity, it) }
+                }
                 SettingsSwitch("حساب خاص", "يطبق الخادم الخصوصية على المنشورات والقصص", privateAccount, enabled = "privacy_private_account" !in pendingSocialKeys) {
                     privateAccount = it; persistSocial("privacy_private_account", it)
                 }
                 SettingsNote("الخصوصية محفوظة في PostgreSQL. الحساب الخاص يحوّل المتابعات الجديدة إلى طلبات موافقة.")
                 if (privateAccount) {
-                    Text("طلبات المتابعة (${followRequests.size})", fontWeight = FontWeight.SemiBold)
+                    Text("${uiText(language, "طلبات المتابعة", "Follow requests", "داواکاری بەدواداچوون")} (${followRequests.size})", fontWeight = FontWeight.SemiBold)
                     if (followRequests.isEmpty()) SettingsNote("لا توجد طلبات متابعة معلّقة.")
                     followRequests.forEach { (requesterId, username) ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -866,11 +876,11 @@ private fun SettingsDetailScreen(
             }
         }
         item {
-            SettingsGroup("language", "اللغات والترجمة", "العربية والكردية والإنجليزية", Icons.Default.Language, expanded, ::toggleSection) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = language == "ar", onClick = { onLanguage("ar") }, label = { Text("العربية") })
-                    FilterChip(selected = language == "ku", onClick = { onLanguage("ku") }, label = { Text("کوردی") })
-                    FilterChip(selected = language == "en", onClick = { onLanguage("en") }, label = { Text("English") })
+            SettingsGroup("language", "اللغات والترجمة", "سبع لغات: العربية والكردية والإنجليزية والتركية والروسية والفرنسية والألمانية", Icons.Default.Language, expanded, ::toggleSection) {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SouqLanguages.all.forEach { langOption ->
+                        FilterChip(selected = language == langOption.code, onClick = { onLanguage(langOption.code) }, label = { Text(langOption.label) })
+                    }
                 }
                 SettingsNote("تغيير اللغة يحدّث اتجاه الواجهة تلقائياً. ترجمة محتوى المستخدمين تحتاج خدمة ترجمة منفصلة.")
             }
@@ -901,7 +911,7 @@ private fun SettingsDetailScreen(
                 Text("توثيق الحساب", fontWeight = FontWeight.SemiBold)
                 SettingsNote(verificationStatus)
                 Button(onClick = { verificationDialog = true }, modifier = Modifier.fillMaxWidth()) { Text("تقديم طلب توثيق الحساب") }
-                Text("المتابعون: $creatorFollowerCount", style = MaterialTheme.typography.bodyMedium)
+                Text("${uiText(language, "المتابعون", "Followers", "شوێنکەوتووان")}: $creatorFollowerCount", style = MaterialTheme.typography.bodyMedium)
                 SettingsNote(if (creatorEligible && (isMerchant || serverIsMerchant)) "أصبحت مؤهلاً لميزات القنوات ورؤى الفيديو وفق عدّاد الخادم." else "ميزة القنوات ورؤى الفيديو للتاجر فقط، وتُفتح عند 500 متابع حقيقي. المتبقي: ${maxOf(0, 500-creatorFollowerCount)}.")
                 Text("القنوات ورؤى الفيديو", fontWeight = FontWeight.SemiBold)
                 if (creatorEligible && (isMerchant || serverIsMerchant)) {
@@ -969,7 +979,7 @@ private fun SettingsDetailScreen(
             text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(channelName, { channelName = it }, label = { Text("اسم القناة") }, singleLine = true)
                 OutlinedTextField(channelDescription, { channelDescription = it }, label = { Text("وصف القناة") }, minLines = 2)
-                Text("إنشاء القناة متاح للحسابات التي لديها 500 متابع على الأقل.", style = MaterialTheme.typography.bodySmall)
+                Text(uiText(language, "إنشاء القناة متاح للحسابات التي لديها 500 متابع على الأقل.", "Channel creation is available to accounts with at least 500 followers.", "دروستکردنی کەناڵ بۆ ئەو هەژمانە بەردەستە کە لانیکەر 500 شوێنکەوتوویان هەیە."), style = MaterialTheme.typography.bodySmall)
             } },
             confirmButton = { TextButton(enabled = channelName.trim().length >= 2, onClick = { scope.launch {
                 val result = withContext(Dispatchers.IO) { ApiClient.createCreatorChannel(context, channelName.trim(), channelDescription.trim()) }
@@ -1102,6 +1112,129 @@ private fun AboutRow(label: String, value: String) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(110.dp))
         Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/**
+ * Update check card: the user points the app at a JSON manifest
+ * ({"version_code":..,"version_name":"..","apk_url":"..","notes":".."})
+ * hosted anywhere over https, and the app compares it with the installed
+ * version. Nothing is fetched until the user presses the button.
+ */
+/**
+ * Server connection card: shows the API address the app talks to, lets the user
+ * test it (GET /health/live), and in debug builds lets them point the app at a
+ * different server (for example a Termux server on the same phone:
+ * http://127.0.0.1:8000). Release builds keep the build-time address.
+ */
+@Composable
+private fun ServerConnectionCard(language: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var serverUrl by remember { mutableStateOf(ApiClient.baseUrl(context)) }
+    var editedUrl by remember { mutableStateOf(ApiClient.baseUrl(context)) }
+    var checking by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(uiText(language, "اتصال الخادم", "Server connection", "پەیوەندی سێرڤەر"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            Text(serverUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (BuildConfig.DEBUG) {
+                OutlinedTextField(
+                    editedUrl,
+                    { editedUrl = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(uiText(language, "عنوان الخادم", "Server address", "ناونیشانی سێرڤەر")) },
+                    singleLine = true,
+                    supportingText = { Text(uiText(language, "خادم محلي على نفس الهاتف: http://127.0.0.1:8000 — أو أي عنوان https", "Local server on this phone: http://127.0.0.1:8000 — or any https address", "سێرڤەری ناوخۆیی لەسەر هەمان مۆبایل: http://127.0.0.1:8000 — یان هەر ناونیشانێکی https")) }
+                )
+                Button(
+                    enabled = !checking && editedUrl.trim() != serverUrl,
+                    onClick = {
+                        val candidate = editedUrl.trim()
+                        val saved = ApiClient.saveBaseUrl(context, candidate)
+                        status = if (saved) {
+                            serverUrl = candidate
+                            uiText(language, "تم حفظ عنوان الخادم. أعد تسجيل الدخول إن طلبه التطبيق.", "Server address saved. Sign in again if the app asks.", "ناونیشانی سێرڤەر پاشەکەوتکرا. ئەگەر ئەپ داوای کرد، دووبارە بچۆ ژوورەوە.")
+                        } else uiText(language, "عنوان غير صالح. استخدم http://127.0.0.1:منفذ أو http://localhost:منفذ أو https://...", "Invalid address. Use http://127.0.0.1:PORT or http://localhost:PORT or https://...", "ناونیشان دروست نییە. http://127.0.0.1:پۆرت یان http://localhost:پۆرت یان https://... بەکاربهێنە.")
+                    }
+                ) { Text(uiText(language, "حفظ العنوان", "Save address", "پاشەکەوتکردنی ناونیشان")) }
+            }
+            Button(
+                enabled = !checking,
+                onClick = {
+                    checking = true; status = ""
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) { ApiClient.checkApiHealth(context) }
+                        checking = false
+                        status = if (result.ok) uiText(language, "الخادم يستجيب بنجاح.", "The server is responding.", "سێرڤەر وەڵام دەداتەوە.") else uiText(language, "الخادم لا يستجيب (${result.status}). تأكد أن الخادم يعمل وأن العنوان صحيح.", "The server is not responding (${result.status}). Check that it is running and the address is right.", "سێرڤەر وەڵام ناداتەوە (${result.status}). دڵنیابە سێرڤەر کار دەکات و ناونیشان دروستە.")
+                    }
+                }
+            ) { if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Default.Wifi, null); Spacer(Modifier.width(6.dp)); Text(uiText(language, "اختبار الاتصال بالخادم", "Test server connection", "تاقیکردنەوەی پەیوەندی سێرڤەر")) }
+            if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+        }
+    }
+}
+
+@Composable
+private fun UpdateCheckCard(language: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var manifestUrl by remember { mutableStateOf(UpdateChecker.savedManifestUrl(context)) }
+    var checking by remember { mutableStateOf(false) }
+    var updateInfo by remember { mutableStateOf<SouqUpdateInfo?>(null) }
+    var result by remember { mutableStateOf("") }
+    val installedCode = remember { BuildConfig.VERSION_CODE.toLong() }
+
+    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(uiText(language, "التحديثات", "Updates", "نوێکردنەوەکان"), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                manifestUrl,
+                { manifestUrl = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(uiText(language, "رابط ملف التحديث (JSON)", "Update manifest URL (JSON)", "بەستەری فایلی نوێکردنەوە (JSON)")) },
+                singleLine = true,
+                supportingText = { Text(uiText(language, "ملف JSON على أي رابط https يحمل version_code و version_name و apk_url", "A JSON file on any https link holding version_code, version_name and apk_url", "فایلێکی JSON لەسەر هەر بەستەرێکی https کە version_code و version_name و apk_url هەیە")) }
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    enabled = !checking && manifestUrl.trim().startsWith("https://"),
+                    onClick = {
+                        val url = manifestUrl.trim()
+                        UpdateChecker.saveManifestUrl(context, url)
+                        checking = true; result = ""; updateInfo = null
+                        scope.launch {
+                            val info = withContext(Dispatchers.IO) {
+                                UpdateChecker.check(url) { }
+                            }
+                            checking = false
+                            updateInfo = info
+                            result = when {
+                                info == null -> uiText(language, "تعذر قراءة ملف التحديث من الرابط. تأكد أنه يبدأ بـ https ويحمل version_code صحيحاً.", "Could not read the update manifest from the link. Make sure it starts with https and holds a valid version_code.", "ناتوانرێت فایلی نوێکردنەوە بخوێنرێتەوە لە بەستەر. دڵنیابە بە https دەستپێدەکات و version_code ی دروست هەیە.")
+                                UpdateChecker.isUpdateAvailable(installedCode, info) -> uiText(language, "يوجد إصدار أحدث: ${info.versionName} (${info.versionCode}).", "A newer version exists: ${info.versionName} (${info.versionCode}).", "وەشانێکی نوێتر هەیە: ${info.versionName} (${info.versionCode}).")
+                                else -> uiText(language, "التطبيق محدّث إلى آخر إصدار معروف (${info.versionName}).", "The app is up to date with the latest known version (${info.versionName}).", "ئەپ نوێکراوەتەوە بۆ دوا وەشانی ناسراو (${info.versionName}).")
+                            }
+                        }
+                    }
+                ) { if (checking) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(Icons.Default.SystemUpdateAlt, null); Spacer(Modifier.width(6.dp)); Text(uiText(language, "التحقق من التحديثات", "Check for updates", "پشکنینی نوێکردنەوەکان")) }
+            }
+            if (result.isNotBlank()) Text(result, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            updateInfo?.takeIf { UpdateChecker.isUpdateAvailable(installedCode, it) }?.let { info ->
+                if (info.notes.isNotBlank()) Text(info.notes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(
+                    enabled = info.apkUrl.startsWith("https://"),
+                    onClick = {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl)))
+                        } catch (_: Exception) { result = uiText(language, "تعذر فتح رابط التنزيل.", "Could not open the download link.", "ناتوانرێت بەستەری دابەزاندن بکرێتەوە.") }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Icon(Icons.Default.Download, null); Spacer(Modifier.width(6.dp)); Text("${uiText(language, "تنزيل الإصدار", "Download version", "دابەزاندنی وەشان")} ${info.versionName}") }
+                if (!info.apkUrl.startsWith("https://")) Text(uiText(language, "ملف التحديث لا يحمل apk_url صالحاً للتنزيل.", "The update manifest has no valid apk_url to download.", "فایلی نوێکردنەوە apk_url ی دروست نییە بۆ دابەزاندن."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
     }
 }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -132,7 +133,8 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
     val title = when (language) {
         "en" -> if (isLogin) "Welcome back" else "Create your account"
         "ku" -> if (isLogin) "بەخێربێیتەوە" else "هەژمار دروست بکە"
-        else -> if (isLogin) "أهلاً بعودتك" else "إنشاء حساب جديد"
+        "ar" -> if (isLogin) "أهلاً بعودتك" else "إنشاء حساب جديد"
+        else -> if (isLogin) "Welcome back" else "Create your account"
     }
     val subtitle = uiText(
         language,
@@ -146,17 +148,21 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
         if (identifier.isBlank() || password.isBlank()) { statusMessage = uiText(language, "أدخل بيانات تسجيل الدخول.", "Enter your login details.", "زانیاری چوونەژوورەوە بنووسە."); return }
         scope.launch {
             loading = true
-            val result = withContext(Dispatchers.IO) { ApiClient.login(context, identifier.trim(), password) }
-            loading = false
-            if (result.ok) {
-                if (rememberMe) prefs.edit().putString("last_identifier", identifier.trim()).apply()
-                else prefs.edit().remove("last_identifier").apply()
-                statusMessage = uiText(language, "تم تسجيل الدخول بنجاح.", "Signed in successfully.", "بە سەرکەوتوویی چوویتە ژوورەوە.").also { successMessage = it }
-                val mustChange = try { JSONObject(result.body).optBoolean("must_change_password", false) } catch (_: Exception) { false }
-                onNavigate(if (mustChange) Screen.PASSWORD_CHANGE else Screen.HOME)
-            } else {
-                failedAttempts++
-                statusMessage = uiText(language, "تعذر تسجيل الدخول: ", "Could not sign in: ", "نەتوانرا بچیتە ژوورەوە: ") + authApiErrorMessage(result.status, result.body, language)
+            try {
+                val result = withContext(Dispatchers.IO) { ApiClient.login(context, identifier.trim(), password) }
+                if (result.ok) {
+                    if (rememberMe) prefs.edit().putString("last_identifier", identifier.trim()).apply()
+                    else prefs.edit().remove("last_identifier").apply()
+                    statusMessage = uiText(language, "تم تسجيل الدخول بنجاح.", "Signed in successfully.", "بە سەرکەوتوویی چوویتە ژوورەوە.").also { successMessage = it }
+                    val mustChange = try { JSONObject(result.body).optBoolean("must_change_password", false) } catch (_: Exception) { false }
+                    onNavigate(if (mustChange) Screen.PASSWORD_CHANGE else Screen.HOME)
+                } else {
+                    failedAttempts++
+                    statusMessage = uiText(language, "تعذر تسجيل الدخول: ", "Could not sign in: ", "نەتوانرا بچیتە ژوورەوە: ") + authApiErrorMessage(result.status, result.body, language)
+                }
+            } finally {
+                // The button must never stay disabled after an unexpected error.
+                loading = false
             }
         }
     }
@@ -165,26 +171,32 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
         if (!isValidRegistrationPassword(password)) { statusMessage = uiText(language, "كلمة المرور يجب أن تكون 12–128 بايتاً، وفق متطلبات الأمان.", "The password must be 12–128 bytes long, as the security rules require.", "وشەی نهێنی دەبێت 12–128 بایت بێت، بەپێی مەرجەکانی ئاسایش."); return }
         scope.launch {
             loading = true
-            val result = withContext(Dispatchers.IO) { ApiClient.register(context, username.trim(), normalizedIdentifier, password, birthDate.trim()) }
-            loading = false
-            statusMessage = if (result.ok) uiText(language, "تم إنشاء الحساب. أدخل رمز التحقق المرسل إليك.", "Account created. Enter the verification code we sent you.", "هەژمار دروستکرا. ئەو کۆدەی بۆت نێردرا بنووسە.").also { successMessage = it }
-                else uiText(language, "تعذر إنشاء الحساب: ", "Could not create the account: ", "نەتوانرا هەژمار دروست بکرێت: ") + authApiErrorMessage(result.status, result.body, language)
-            if (result.ok) try { val response = JSONObject(result.body); challengeId = response.optString("challenge_id"); otpCode = if (BuildConfig.DEBUG) response.optString("development_otp") else "" } catch (_: Exception) { challengeId = "" }
+            try {
+                val result = withContext(Dispatchers.IO) { ApiClient.register(context, username.trim(), normalizedIdentifier, password, birthDate.trim()) }
+                statusMessage = if (result.ok) uiText(language, "تم إنشاء الحساب. أدخل رمز التحقق المرسل إليك.", "Account created. Enter the verification code we sent you.", "هەژمار دروستکرا. ئەو کۆدەی بۆت نێردرا بنووسە.").also { successMessage = it }
+                    else uiText(language, "تعذر إنشاء الحساب: ", "Could not create the account: ", "نەتوانرا هەژمار دروست بکرێت: ") + authApiErrorMessage(result.status, result.body, language)
+                if (result.ok) try { val response = JSONObject(result.body); challengeId = response.optString("challenge_id"); otpCode = if (BuildConfig.DEBUG) response.optString("development_otp") else "" } catch (_: Exception) { challengeId = "" }
+            } finally {
+                loading = false
+            }
         }
     }
     fun doVerify() {
         if (loading || otpCode.length != 6) return
         scope.launch {
             loading = true
-            val purpose = if (contactMethod == "email") "verify_email" else "verify_phone"
-            val verified = withContext(Dispatchers.IO) { ApiClient.verifyOtp(context, challengeId, purpose, otpCode) }
-            loading = false
-            statusMessage = if (verified.ok) uiText(language, "تم توثيق الحساب. يمكنك تسجيل الدخول الآن.", "Account verified. You can sign in now.", "هەژمار پشتڕاستکرایەوە. ئێستا دەتوانیت بچیتە ژوورەوە.").also { successMessage = it }
-                else uiText(language, "فشل التحقق: ", "Verification failed: ", "پشتڕاستکردنەوە سەرکەوتوو نەبوو: ") + authApiErrorMessage(verified.status, verified.body, language)
-            if (verified.ok) {
-                prefs.edit().putString("last_identifier", normalizedIdentifier).putBoolean("just_verified", true).apply()
-                challengeId = ""; otpCode = ""
-                onNavigate(Screen.LOGIN)
+            try {
+                val purpose = if (contactMethod == "email") "verify_email" else "verify_phone"
+                val verified = withContext(Dispatchers.IO) { ApiClient.verifyOtp(context, challengeId, purpose, otpCode) }
+                statusMessage = if (verified.ok) uiText(language, "تم توثيق الحساب. يمكنك تسجيل الدخول الآن.", "Account verified. You can sign in now.", "هەژمار پشتڕاستکرایەوە. ئێستا دەتوانیت بچیتە ژوورەوە.").also { successMessage = it }
+                    else uiText(language, "فشل التحقق: ", "Verification failed: ", "پشتڕاستکردنەوە سەرکەوتوو نەبوو: ") + authApiErrorMessage(verified.status, verified.body, language)
+                if (verified.ok) {
+                    prefs.edit().putString("last_identifier", normalizedIdentifier).putBoolean("just_verified", true).apply()
+                    challengeId = ""; otpCode = ""
+                    onNavigate(Screen.LOGIN)
+                }
+            } finally {
+                loading = false
             }
         }
     }
@@ -671,8 +683,8 @@ internal fun AuthScreen(screen: Screen, language: String, onNavigate: (Screen) -
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("ar" to "العربية", "en" to "English", "ku" to "کوردی").forEach { (code, label) ->
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SouqLanguages.all.map { it.code to it.label }.forEach { (code, label) ->
                     Box(
                         Modifier.clip(RoundedCornerShape(50))
                             .background(if (language == code) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)

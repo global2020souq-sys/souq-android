@@ -100,11 +100,15 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
         homeLoading = true
         homeError = ""
         val categoryResult = withContext(Dispatchers.IO) { ApiClient.marketplaceCategories(context) }
-        if (categoryResult.ok) categoryNames = homeCategoryLabels(categoryResult.body)
+        if (categoryResult.ok) {
+            categoryNames = homeCategoryLabels(categoryResult.body)
+            if (categoryNames.isNotEmpty()) SouqLocalStore.saveObject(context, SouqLocalStore.TABLE_HOME_CATEGORIES, JSONObject().put("names", org.json.JSONArray(categoryNames)))
+        }
         val trendingResult = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, "", sort = "best_selling", locale = language) }
         if (trendingResult.ok) {
             trending = homeProductsOf(trendingResult.body)
             featuredStores = runCatching { JSONObject(trendingResult.body).optJSONArray("stores") ?: JSONArray() }.getOrDefault(JSONArray())
+            if (trending.length() > 0) SouqLocalStore.saveList(context, SouqLocalStore.TABLE_HOME_PRODUCTS, trending)
         }
         val freshResult = withContext(Dispatchers.IO) { ApiClient.smartSearch(context, "", sort = "newest", locale = language) }
         if (freshResult.ok) {
@@ -113,12 +117,26 @@ internal fun HomeMarketplace(language: String, isMerchant: Boolean, onNavigate: 
         }
         homeLoading = false
         if (!trendingResult.ok && !freshResult.ok) {
-            homeError = uiText(
-                language,
-                "تعذر تحميل المنتجات المميزة. تحقق من الاتصال ثم أعد المحاولة.",
-                "Could not load featured products. Check your connection and retry.",
-                "نەتوانرا بەرهەمە دیارەکان باربکرێن. پەیوەندی بپشکنە و دووبارە هەوڵبدەوە."
-            )
+            // Offline: fall back to the local database's last saved home data.
+            val cachedCategories = withContext(Dispatchers.IO) { SouqLocalStore.loadObject(context, SouqLocalStore.TABLE_HOME_CATEGORIES).optJSONArray("names") }
+            if (cachedCategories != null && categoryNames.isEmpty()) categoryNames = (0 until cachedCategories.length()).mapNotNull { cachedCategories.optString(it).takeIf { n -> n.isNotBlank() } }
+            val cachedProducts = withContext(Dispatchers.IO) { SouqLocalStore.loadList(context, SouqLocalStore.TABLE_HOME_PRODUCTS) }
+            if (cachedProducts.length() > 0 && trending.length() == 0) {
+                trending = cachedProducts
+                homeError = uiText(
+                    language,
+                    "عرض نسخة محفوظة من المنتجات (لا يوجد اتصال).",
+                    "Showing a saved copy of products (offline).",
+                    "پیشاندانی نسخەیەکی پاشەکەوتکراو (بێ پەیوەندی)."
+                )
+            } else {
+                homeError = uiText(
+                    language,
+                    "تعذر تحميل المنتجات المميزة. تحقق من الاتصال ثم أعد المحاولة.",
+                    "Could not load featured products. Check your connection and retry.",
+                    "نەتوانرا بەرهەمە دیارەکان باربکرێن. پەیوەندی بپشکنە و دووبارە هەوڵبدەوە."
+                )
+            }
         }
     }
 

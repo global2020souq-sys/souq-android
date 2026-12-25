@@ -102,7 +102,7 @@ internal fun OrdersScreen(language: String, onNavigate: (Screen) -> Unit) {
     }
     LaunchedEffect(Unit) { load() }
     when {
-        loading && orders.length() == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        loading && orders.length() == 0 -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) { SouqSkeletonList(rows = 5, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) }
         error.isNotBlank() -> Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             SouqEmptyState(Icons.Default.ReceiptLong, uiText(language, "تعذر تحميل الطلبات", "Could not load orders", "نەتوانرا داواکارییەکان باربکرێن"), error)
             Button(onClick = { scope.launch { load() } }) { Text(uiText(language, "إعادة المحاولة", "Retry", "دووبارە هەوڵبدەوە")) }

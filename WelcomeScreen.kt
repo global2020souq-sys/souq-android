@@ -18,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.*
@@ -97,8 +99,8 @@ internal fun WelcomeScreen(language: String, onNavigate: (Screen) -> Unit, onLan
             modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                listOf("ar" to "العربية", "en" to "EN", "ku" to "کوردی").forEach { (code, label) ->
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                SouqLanguages.all.map { it.code to it.label }.forEach { (code, label) ->
                     Box(
                         Modifier.padding(start = 6.dp).clip(RoundedCornerShape(50))
                             .background(if (language == code) SouqPalette.Copper else Color.White.copy(alpha = 0.10f))

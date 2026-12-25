@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +35,16 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.material3.ripple
+import kotlinx.coroutines.delay
 
 /** Shared visual language for every GLOBAL SOUQ Android surface. */
 internal object SouqPalette {
@@ -122,9 +133,10 @@ internal fun SouqInfoCard(modifier: Modifier = Modifier, content: @Composable Co
 
 internal class SouqNavItem(val label: String, val icon: ImageVector, val selected: Boolean, val onClick: () -> Unit)
 
-/** Bottom navigation: rounded sheet, selected tab gets a petrol pill behind its icon. */
+/** Bottom navigation: rounded sheet, selected tab gets a petrol pill behind its icon.
+ *  An optional raised center action (the "+" create button) sits in the middle of the row. */
 @Composable
-internal fun SouqBottomBar(items: List<SouqNavItem>) {
+internal fun SouqBottomBar(items: List<SouqNavItem>, centerAction: (() -> Unit)? = null, centerLabel: String = "") {
     val haptic = LocalHapticFeedback.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -137,25 +149,59 @@ internal fun SouqBottomBar(items: List<SouqNavItem>) {
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEach { item ->
-                val pill by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "souq-nav-pill")
-                val ink by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "souq-nav-ink")
-                val iconScale by animateFloatAsState(if (item.selected) 1.16f else 1f, label = "souq-nav-scale")
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); item.onClick() }.padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Box(Modifier.width(54.dp).height(30.dp).background(pill, RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
-                        Icon(item.icon, contentDescription = item.label, tint = ink, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
+            if (centerAction != null && items.size >= 4) {
+                items.forEachIndexed { index, item ->
+                    val pill by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "souq-nav-pill")
+                    val ink by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "souq-nav-ink")
+                    val iconScale by animateFloatAsState(if (item.selected) 1.16f else 1f, label = "souq-nav-scale")
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); item.onClick() }.padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(Modifier.width(54.dp).height(30.dp).background(pill, RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+                            Icon(item.icon, contentDescription = item.label, tint = ink, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
+                        }
+                        Text(
+                            item.label,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium
+                        )
                     }
-                    Text(
-                        item.label,
-                        maxLines = 1,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (item.selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium
-                    )
+                    // Drop the raised create button in the visual middle of the row.
+                    if (index == (items.size / 2) - 1) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Box(
+                            Modifier.size(52.dp).clip(CircleShape).background(SouqAccentGradient).border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                                .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); centerAction() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = centerLabel.ifBlank { "Create" }, tint = Color.White, modifier = Modifier.size(28.dp))
+                        }
+                    }
+                }
+            } else {
+                items.forEach { item ->
+                    val pill by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.primary else Color.Transparent, label = "souq-nav-pill")
+                    val ink by animateColorAsState(if (item.selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "souq-nav-ink")
+                    val iconScale by animateFloatAsState(if (item.selected) 1.16f else 1f, label = "souq-nav-scale")
+                    Column(
+                        Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); item.onClick() }.padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Box(Modifier.width(54.dp).height(30.dp).background(pill, RoundedCornerShape(15.dp)), contentAlignment = Alignment.Center) {
+                            Icon(item.icon, contentDescription = item.label, tint = ink, modifier = Modifier.size(22.dp).graphicsLayer { scaleX = iconScale; scaleY = iconScale })
+                        }
+                        Text(
+                            item.label,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = if (item.selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
@@ -227,8 +273,9 @@ internal fun SouqHomeHero(title: String, subtitle: String, searchLabel: String, 
             Text(title, color = Color.White, style = MaterialTheme.typography.headlineMedium)
             Text(subtitle, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(6.dp))
+            val searchPress = remember { MutableInteractionSource() }
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White).clickable(onClick = onSearch).padding(horizontal = 16.dp, vertical = 14.dp),
+                Modifier.souqPressScale(searchPress, pressedScale = 0.98f).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Color.White).clickable(interactionSource = searchPress, indication = ripple(), onClick = onSearch).padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -245,10 +292,11 @@ internal fun SouqHomeHero(title: String, subtitle: String, searchLabel: String, 
 /** Category tile: tinted icon badge, bold title, soft outline. */
 @Composable
 internal fun SouqTile(title: String, subtitle: String, icon: ImageVector, accent: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val press = remember { MutableInteractionSource() }
     Column(
-        modifier.heightIn(min = 138.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface)
+        modifier.souqPressScale(press).heightIn(min = 138.dp).clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surface)
             .border(1.dp, SouqPalette.Copper.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick).padding(16.dp),
+            .clickable(interactionSource = press, indication = ripple(), onClick = onClick).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(Modifier.size(48.dp).background(accent.copy(alpha = 0.16f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
@@ -306,8 +354,9 @@ internal fun SouqDateField(
 /** Wide action banner: tinted icon badge + title + one-line subtitle. */
 @Composable
 internal fun SouqBanner(title: String, subtitle: String, icon: ImageVector, container: Color, ink: Color, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val press = remember { MutableInteractionSource() }
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(container).clickable(onClick = onClick).padding(18.dp),
+        modifier.souqPressScale(press).fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(container).clickable(interactionSource = press, indication = ripple(), onClick = onClick).padding(18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -324,10 +373,11 @@ internal fun SouqBanner(title: String, subtitle: String, icon: ImageVector, cont
 /** Small pill shortcut (icon + label) for horizontally scrolling quick-access rows. */
 @Composable
 internal fun SouqShortcut(label: String, icon: ImageVector, onClick: () -> Unit) {
+    val press = remember { MutableInteractionSource() }
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface)
+        Modifier.souqPressScale(press).clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surface)
             .border(1.dp, SouqPalette.Copper.copy(alpha = 0.28f), RoundedCornerShape(50))
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+            .clickable(interactionSource = press, indication = ripple(), onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -380,4 +430,49 @@ internal fun SouqOtpInput(value: String, onValueChange: (String) -> Unit, onDone
             }
         }
     )
+}
+
+/** Press micro-interaction: gently scales the element down while pressed.
+ *  Pair it with clickable(interactionSource = ..., indication = ripple(), onClick = ...). */
+@Composable
+internal fun Modifier.souqPressScale(interactionSource: MutableInteractionSource, pressedScale: Float = 0.965f): Modifier {
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) pressedScale else 1f, label = "souq-press-scale")
+    return this.graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/** One-shot entrance: content fades in and rises when it first appears, keeping its layout space. */
+@Composable
+internal fun SouqEntrance(modifier: Modifier = Modifier, delayMillis: Int = 0, content: @Composable () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (delayMillis > 0) delay(delayMillis.toLong()); shown = true }
+    val progress by animateFloatAsState(if (shown) 1f else 0f, animationSpec = tween(340), label = "souq-entrance")
+    Box(modifier.graphicsLayer { alpha = progress; translationY = (1f - progress) * 36f }) { content() }
+}
+
+/** Shimmering placeholder block shown while content loads. */
+@Composable
+internal fun SouqSkeleton(modifier: Modifier = Modifier, cornerRadius: Int = 16) {
+    val pulse = rememberInfiniteTransition(label = "souq-skeleton")
+    val alpha by pulse.animateFloat(initialValue = 0.4f, targetValue = 0.85f, animationSpec = infiniteRepeatable(tween(650, easing = LinearEasing), RepeatMode.Reverse), label = "souq-skeleton-alpha")
+    Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha), RoundedCornerShape(cornerRadius.dp)))
+}
+
+/** Skeleton list shown instead of a bare spinner while a screen loads its rows. */
+@Composable
+internal fun SouqSkeletonList(rows: Int = 4, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        repeat(rows) { index ->
+            SouqEntrance(delayMillis = index * 70) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SouqSkeleton(Modifier.size(62.dp), cornerRadius = 18)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                        SouqSkeleton(Modifier.fillMaxWidth(0.72f).height(16.dp), cornerRadius = 8)
+                        SouqSkeleton(Modifier.fillMaxWidth(0.48f).height(13.dp), cornerRadius = 7)
+                        SouqSkeleton(Modifier.fillMaxWidth(0.3f).height(13.dp), cornerRadius = 7)
+                    }
+                }
+            }
+        }
+    }
 }

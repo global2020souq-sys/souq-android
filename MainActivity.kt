@@ -26,6 +26,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -64,6 +76,10 @@ internal enum class Screen(val labelAr: String, val labelEn: String, val labelKu
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Anti-screenshot protection (Settings -> Privacy) applies before any content is drawn.
+        if (SouqSecurity.secureScreenEnabled(applicationContext)) {
+            SouqSecurity.applyFlagSecure(this, true)
+        }
         // Read the saved session (disk + Keystore) off the main thread before building the UI (AUDIT_REPORT #23).
         lifecycleScope.launch {
             val signedIn = withContext(Dispatchers.IO) { ApiClient.hasSession(applicationContext) }
@@ -77,7 +93,9 @@ internal fun GlobalSouqApp(signedIn: Boolean) {
     val appContext = LocalContext.current
     val appPrefs = remember { appContext.getSharedPreferences("gsq_settings", android.content.Context.MODE_PRIVATE) }
     var language by remember { mutableStateOf(appPrefs.getString("language", "ar") ?: "ar") }
-    var darkMode by remember { mutableStateOf(appPrefs.getBoolean("dark_mode", false)) }
+    // The violet night identity is the default look now (matches the new reference design);
+    // anyone who picked light mode before keeps their choice.
+    var darkMode by remember { mutableStateOf(appPrefs.getBoolean("dark_mode", true)) }
     // Navigation state survives configuration changes (rotation) and process recreation.
     // A saved encrypted session puts the person straight into the app instead of the welcome screen.
     var screen by rememberSaveable { mutableStateOf(if (signedIn) Screen.HOME else Screen.WELCOME) }
@@ -121,7 +139,7 @@ internal fun GlobalSouqApp(signedIn: Boolean) {
             android.widget.Toast.makeText(appContext, uiText(language, "انتهت جلستك، سجّل الدخول مجدداً", "Your session has ended. Please sign in again.", "دانیشتنەکەت کۆتایی هات، دووبارە بچۆ ژوورەوە"), android.widget.Toast.LENGTH_LONG).show()
         }
     }
-    val rtl = language != "en"
+    val rtl = SouqLanguages.isRtl(language)
     val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
     val souqColors = lightColorScheme(
         primary = Color(0xFF6D28D9), onPrimary = Color(0xFFFEFDFE),
@@ -157,18 +175,29 @@ internal fun GlobalSouqApp(signedIn: Boolean) {
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 BackHandler(enabled = screen == Screen.FORGOT_PASSWORD || screen == Screen.APPEAL) { screen = Screen.LOGIN }
-                if (screen == Screen.WELCOME) {
+                AnimatedContent(
+                    targetState = screen,
+                    transitionSpec = {
+                        val forward = (targetState.ordinal >= initialState.ordinal) xor rtl
+                        val enter = slideInHorizontally(animationSpec = tween(300, easing = FastOutSlowInEasing)) { width -> if (forward) width / 5 else -width / 5 } + fadeIn(animationSpec = tween(260)) + scaleIn(initialScale = 0.97f, animationSpec = tween(300, easing = FastOutSlowInEasing))
+                        val exit = slideOutHorizontally(animationSpec = tween(220, easing = FastOutLinearInEasing)) { width -> if (forward) -width / 7 else width / 7 } + fadeOut(animationSpec = tween(180))
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                    },
+                    label = "gsq-root-screen"
+                ) { activeScreen ->
+                if (activeScreen == Screen.WELCOME) {
                     WelcomeScreen(language, onNavigate = { navigateTo(it) }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() })
-                } else if (screen == Screen.LOGIN || screen == Screen.REGISTER) {
-                    AuthScreen(screen, language, onNavigate = { navigateTo(it) }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() })
-                } else if (screen == Screen.FORGOT_PASSWORD) {
+                } else if (activeScreen == Screen.LOGIN || activeScreen == Screen.REGISTER) {
+                    AuthScreen(activeScreen, language, onNavigate = { navigateTo(it) }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() })
+                } else if (activeScreen == Screen.FORGOT_PASSWORD) {
                     ForgotPasswordScreen(language, onBack = { screen = Screen.LOGIN })
-                } else if (screen == Screen.PASSWORD_CHANGE) {
+                } else if (activeScreen == Screen.PASSWORD_CHANGE) {
                     PasswordChangeScreen(language, onComplete = { screen = Screen.HOME })
-                } else if (screen == Screen.APPEAL) {
+                } else if (activeScreen == Screen.APPEAL) {
                     AccountAppealScreen(onBack = { screen = Screen.LOGIN })
                 } else {
-                    MarketShell(screen, language, onNavigate = { navigateTo(it) }, onBack = { navigateBack() }, onLogout = { performLogout() }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() }, darkMode = darkMode, onDarkModeChange = { darkMode = it; appPrefs.edit().putBoolean("dark_mode", it).apply() })
+                    MarketShell(activeScreen, language, onNavigate = { navigateTo(it) }, onBack = { navigateBack() }, onLogout = { performLogout() }, onLanguage = { language = it; appPrefs.edit().putString("language", it).apply() }, darkMode = darkMode, onDarkModeChange = { darkMode = it; appPrefs.edit().putBoolean("dark_mode", it).apply() })
+                }
                 }
                 if (loggingOut) Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable(onClick = {}), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,7 +224,8 @@ internal fun formatMinor(minor: Long): String =
 
 @Composable
 internal fun PremiumCategoryCard(modifier: Modifier, title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onClick: () -> Unit) {
-    Card(modifier.heightIn(min=132.dp).clickable(onClick=onClick),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)) {
+    val press = remember { MutableInteractionSource() }
+    Card(modifier.souqPressScale(press).heightIn(min=132.dp).clickable(interactionSource = press, indication = ripple(), onClick=onClick),shape=RoundedCornerShape(22.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)) {
         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(46.dp).background(MaterialTheme.colorScheme.primaryContainer,RoundedCornerShape(15.dp)),contentAlignment=Alignment.Center){Icon(icon,null,tint=MaterialTheme.colorScheme.onPrimaryContainer,modifier=Modifier.size(27.dp))}
             Text(title,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
@@ -206,7 +236,8 @@ internal fun PremiumCategoryCard(modifier: Modifier, title: String, subtitle: St
 
 @Composable
 internal fun QuickActionCard(modifier: Modifier, title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, onClick: () -> Unit) {
-    Card(modifier.clickable(onClick=onClick),shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+    val press = remember { MutableInteractionSource() }
+    Card(modifier.souqPressScale(press).clickable(interactionSource = press, indication = ripple(), onClick=onClick),shape=RoundedCornerShape(18.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface), elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
         Column(Modifier.fillMaxWidth().padding(vertical=14.dp,horizontal=8.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(7.dp)) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.primaryContainer),contentAlignment=Alignment.Center){
                 Icon(icon,null,modifier=Modifier.size(22.dp),tint=MaterialTheme.colorScheme.onPrimaryContainer)
@@ -219,7 +250,8 @@ internal fun QuickActionCard(modifier: Modifier, title: String, icon: androidx.c
 internal fun uiText(language: String, arabic: String, english: String, kurdish: String = arabic): String = when(language) {
     "en" -> english
     "ku" -> kurdish
-    else -> arabic
+    "ar" -> arabic
+    else -> SouqTranslations.lookup(language, english) ?: english
 }
 
 @Composable
@@ -235,7 +267,8 @@ internal fun SocialMediaImage(mediaId: String) {
 
 @Composable
 internal fun CategoryTile(modifier: Modifier, title: String, emoji: String, description: String, onClick: () -> Unit) {
-    Card(modifier.clickable(onClick = onClick), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+    val press = remember { MutableInteractionSource() }
+    Card(modifier.souqPressScale(press).clickable(interactionSource = press, indication = ripple(), onClick = onClick), shape = RoundedCornerShape(20.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Text(emoji, fontSize = 34.sp)
             Spacer(Modifier.height(10.dp))
