@@ -6,25 +6,11 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # contents: write is needed only by the release-publishing step below.
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: Extract project from the uploaded zip
-        run: |
-          ZIP_NAME="souq_violet_build39.zip"
-          if [ ! -f "$ZIP_NAME" ]; then
-            echo "::error::'$ZIP_NAME' not found at the repo root. Update ZIP_NAME in this workflow step to the zip file you uploaded."
-            exit 1
-          fi
-          TMP_DIR="$(mktemp -d)"
-          unzip -q "$ZIP_NAME" -d "$TMP_DIR"
-          SRC_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -1)"
-          if [ -z "$SRC_DIR" ]; then
-            echo "::error::Could not find a project folder inside '$ZIP_NAME'."
-            exit 1
-          fi
-          cp -a "$SRC_DIR"/. "$GITHUB_WORKSPACE"/
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,11 +22,21 @@ jobs:
         id: api
         run: |
           BASE="${{ vars.GSQ_API_BASE_URL }}"
-          case "$BASE" in
-            https://*) ;;
-            *) echo "::error::Repository variable GSQ_API_BASE_URL must be set to the production https:// API URL."; exit 1 ;;
-          esac
+          # No server yet is fine: the app defaults to a local server on the same
+          # device (Termux, http://127.0.0.1:8000) and the address can be changed
+          # at runtime from Settings -> About -> Server connection.
+          if [ -z "$BASE" ]; then
+            BASE="http://127.0.0.1:8000"
+            echo "::notice::GSQ_API_BASE_URL is not set: building with the local-server default ${BASE}."
+          else
+            case "$BASE" in
+              https://*|http://127.0.0.1:*|http://localhost:*) ;;
+              *) echo "::error::GSQ_API_BASE_URL must start with https:// (or be a local http://127.0.0.1:PORT address)."; exit 1 ;;
+            esac
+          fi
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
+      # Unit tests run BEFORE any APK is built: a failing test blocks the build,
+      # so a regression can never reach the artifact the user downloads.
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest -PGSQ_API_BASE_URL="${{ steps.api.outputs.base }}"
       - name: Build debug APK
@@ -60,11 +56,14 @@ jobs:
           fi
           gradle --no-daemon :app:assembleRelease -PGSQ_API_BASE_URL="${{ steps.api.outputs.base }}"
           rm -f "$RUNNER_TEMP/release.jks"
+      # Debug-signed APK: for internal testing only, never for distribution to users (AUDIT_REPORT #16).
       - uses: actions/upload-artifact@v4
         with:
           name: GLOBAL_SOUQ_debug_apk_internal_testing_only
           path: app/build/outputs/apk/debug/*.apk
           retention-days: 7
+      # Release bundle with R8 (AUDIT_REPORT #4). Signing comes only from repository secrets:
+      # GSQ_RELEASE_KEYSTORE_BASE64, GSQ_RELEASE_STORE_PASSWORD, GSQ_RELEASE_KEY_ALIAS, GSQ_RELEASE_KEY_PASSWORD.
       - name: Build release bundle
         env:
           KEYSTORE_B64: ${{ secrets.GSQ_RELEASE_KEYSTORE_BASE64 }}
@@ -84,6 +83,10 @@ jobs:
         with:
           name: GLOBAL_SOUQ_release_aab
           path: app/build/outputs/bundle/release/*.aab
+      # Auto-publish a GitHub Release tagged v<versionName> with the APK and AAB
+      # attached, so the latest build is always downloadable from the Releases page
+      # (artifacts expire after 7 days, releases do not). Re-running the workflow
+      # overwrites the same tag with the new files (--clobber).
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -94,6 +97,8 @@ jobs:
           RELEASE_APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
           DEBUG_APK=$(ls app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
           AAB=$(ls app/build/outputs/bundle/release/*.aab 2>/dev/null | head -1)
+          # The installable APK: the signed release one when signing secrets exist,
+          # otherwise the debug-signed one (an unsigned release APK cannot install).
           APK="${RELEASE_APK:-$DEBUG_APK}"
           [ -n "$APK" ] || { echo "::error::No APK was produced."; exit 1; }
           FILES="$APK"
